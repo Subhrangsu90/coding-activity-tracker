@@ -1,147 +1,187 @@
 {
-  "name": "coding-activity-tracker",
-  "displayName": "Coding Activity Tracker",
-  "description": "Tracks your coding time and how much code you type by hand, paste, or get from AI. All data stays on your machine.",
-  "version": "0.1.0",
-  "publisher": "local-dev",
-  "license": "MIT",
-  "engines": {
-    "vscode": "^1.85.0"
-  },
-  "categories": [
-    "Other",
-    "Visualization"
-  ],
-  "keywords": [
-    "time tracking",
-    "productivity",
-    "ai",
-    "copilot",
-    "statistics"
-  ],
-  "main": "./src/extension.js",
-  "activationEvents": [
-    "onStartupFinished"
-  ],
-  "scripts": {
-    "test": "node --test test/*.test.js"
-  },
-  "contributes": {
-    "commands": [
-      {
-        "command": "codingActivity.showDashboard",
-        "title": "Show Dashboard",
-        "category": "Coding Activity",
-        "icon": "$(graph)"
-      },
-      {
-        "command": "codingActivity.togglePause",
-        "title": "Pause / Resume Tracking",
-        "category": "Coding Activity"
-      },
-      {
-        "command": "codingActivity.exportData",
-        "title": "Export Data (JSON or CSV)",
-        "category": "Coding Activity"
-      },
-      {
-        "command": "codingActivity.openDataFile",
-        "title": "Open Raw Data File",
-        "category": "Coding Activity"
-      },
-      {
-        "command": "codingActivity.resetData",
-        "title": "Delete All Tracked Data",
-        "category": "Coding Activity"
-      },
-      {
-        "command": "codingActivity.acceptInlineSuggestion",
-        "title": "Accept Inline Suggestion (tracked)",
-        "category": "Coding Activity"
-      },
-      {
-        "command": "codingActivity.acceptInlineSuggestionWord",
-        "title": "Accept Next Word of Inline Suggestion (tracked)",
-        "category": "Coding Activity"
-      }
-    ],
-    "menus": {
-      "commandPalette": [
-        {
-          "command": "codingActivity.acceptInlineSuggestion",
-          "when": "false"
-        },
-        {
-          "command": "codingActivity.acceptInlineSuggestionWord",
-          "when": "false"
-        }
-      ]
-    },
-    "keybindings": [
-      {
-        "command": "codingActivity.acceptInlineSuggestion",
-        "key": "tab",
-        "when": "config.codingActivity.detectInlineSuggestionAccept && editorTextFocus && inlineSuggestionVisible && inlineSuggestionHasIndentationLessThanTabSize && !editorHoverFocused && !editorTabMovesFocus && !suggestWidgetVisible"
-      },
-      {
-        "command": "codingActivity.acceptInlineSuggestionWord",
-        "key": "ctrl+right",
-        "mac": "cmd+right",
-        "when": "config.codingActivity.detectInlineSuggestionAccept && editorTextFocus && inlineSuggestionVisible && !editorReadonly"
-      }
-    ],
-    "configuration": {
-      "title": "Coding Activity Tracker",
-      "properties": {
-        "codingActivity.idleTimeoutMinutes": {
-          "type": "number",
-          "default": 3,
-          "minimum": 1,
-          "maximum": 30,
-          "description": "Minutes without any editor activity after which you count as idle and coding time stops counting."
-        },
-        "codingActivity.detectInlineSuggestionAccept": {
-          "type": "boolean",
-          "default": true,
-          "description": "Catch Tab / Ctrl+Right when an inline AI suggestion (Copilot and similar) is accepted, so the inserted code is counted as AI. Turn off if it conflicts with another extension's Tab key."
-        },
-        "codingActivity.trackExternalChanges": {
-          "type": "boolean",
-          "default": true,
-          "description": "Count lines added to workspace files that change on disk while they are not open in the editor (for example by a CLI AI agent). These are shown separately as 'Changed on disk'."
-        },
-        "codingActivity.excludedFolders": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "default": [
-            "node_modules",
-            ".git",
-            "dist",
-            "out",
-            "build",
-            ".next",
-            ".nuxt",
-            "coverage",
-            "__pycache__",
-            ".venv",
-            "venv",
-            "target",
-            "bin",
-            "obj",
-            ".gradle",
-            ".idea",
-            ".vscode-test"
-          ],
-          "description": "Folder names ignored when watching for on-disk changes."
-        },
-        "codingActivity.showStatusBar": {
-          "type": "boolean",
-          "default": true,
-          "description": "Show today's coding time and AI share in the status bar."
-        }
-      }
-    }
-  }
+	"name": "coding-activity-tracker",
+	"displayName": "Coding Activity Tracker",
+	"description": "Tracks your coding time and how much code you type by hand, paste, or get from AI. All data stays on your machine.",
+	"version": "0.1.0",
+	"private": true,
+	"publisher": "YOUR-PUBLISHER-ID",
+	"author": {
+		"name": "Subhrangsu Bera"
+	},
+	"license": "MIT",
+	"icon": "media/icon.png",
+	"galleryBanner": {
+		"color": "#1b1f2a",
+		"theme": "dark"
+	},
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/Subhrangsu90/coding-activity-tracker.git"
+	},
+	"bugs": {
+		"url": "https://github.com/Subhrangsu90/coding-activity-tracker/issues"
+	},
+	"homepage": "https://github.com/Subhrangsu90/coding-activity-tracker#readme",
+	"pricing": "Free",
+	"engines": {
+		"vscode": "^1.85.0"
+	},
+	"categories": [
+		"Visualization",
+		"Other"
+	],
+	"keywords": [
+		"time tracking",
+		"coding time",
+		"productivity",
+		"statistics",
+		"dashboard",
+		"ai",
+		"copilot",
+		"ai detection",
+		"privacy",
+		"offline"
+	],
+	"main": "./src/extension.js",
+	"activationEvents": [
+		"onStartupFinished"
+	],
+	"capabilities": {
+		"untrustedWorkspaces": {
+			"supported": true
+		},
+		"virtualWorkspaces": {
+			"supported": "limited",
+			"description": "Counting lines changed on disk needs local files. Everything else works."
+		}
+	},
+	"scripts": {
+		"test": "node --test test/*.test.js",
+		"vscode:prepublish": "npm test",
+		"package": "vsce package",
+		"check-release": "node scripts/check-release.js",
+		"icon": "node scripts/make-icon.js",
+		"release": "node scripts/check-release.js && vsce publish"
+	},
+	"devDependencies": {
+		"@vscode/vsce": "^4.1.1"
+	},
+	"contributes": {
+		"commands": [
+			{
+				"command": "codingActivity.showDashboard",
+				"title": "Show Dashboard",
+				"category": "Coding Activity",
+				"icon": "$(graph)"
+			},
+			{
+				"command": "codingActivity.togglePause",
+				"title": "Pause / Resume Tracking",
+				"category": "Coding Activity"
+			},
+			{
+				"command": "codingActivity.exportData",
+				"title": "Export Data (JSON or CSV)",
+				"category": "Coding Activity"
+			},
+			{
+				"command": "codingActivity.openDataFile",
+				"title": "Open Raw Data File",
+				"category": "Coding Activity"
+			},
+			{
+				"command": "codingActivity.resetData",
+				"title": "Delete All Tracked Data",
+				"category": "Coding Activity"
+			},
+			{
+				"command": "codingActivity.acceptInlineSuggestion",
+				"title": "Accept Inline Suggestion (tracked)",
+				"category": "Coding Activity"
+			},
+			{
+				"command": "codingActivity.acceptInlineSuggestionWord",
+				"title": "Accept Next Word of Inline Suggestion (tracked)",
+				"category": "Coding Activity"
+			}
+		],
+		"menus": {
+			"commandPalette": [
+				{
+					"command": "codingActivity.acceptInlineSuggestion",
+					"when": "false"
+				},
+				{
+					"command": "codingActivity.acceptInlineSuggestionWord",
+					"when": "false"
+				}
+			]
+		},
+		"keybindings": [
+			{
+				"command": "codingActivity.acceptInlineSuggestion",
+				"key": "tab",
+				"when": "config.codingActivity.detectInlineSuggestionAccept && editorTextFocus && inlineSuggestionVisible && inlineSuggestionHasIndentationLessThanTabSize && !editorHoverFocused && !editorTabMovesFocus && !suggestWidgetVisible"
+			},
+			{
+				"command": "codingActivity.acceptInlineSuggestionWord",
+				"key": "ctrl+right",
+				"mac": "cmd+right",
+				"when": "config.codingActivity.detectInlineSuggestionAccept && editorTextFocus && inlineSuggestionVisible && !editorReadonly"
+			}
+		],
+		"configuration": {
+			"title": "Coding Activity Tracker",
+			"properties": {
+				"codingActivity.idleTimeoutMinutes": {
+					"type": "number",
+					"default": 3,
+					"minimum": 1,
+					"maximum": 30,
+					"description": "Minutes without any editor activity after which you count as idle and coding time stops counting."
+				},
+				"codingActivity.detectInlineSuggestionAccept": {
+					"type": "boolean",
+					"default": true,
+					"description": "Catch Tab / Ctrl+Right when an inline AI suggestion (Copilot and similar) is accepted, so the inserted code is counted as AI. Turn off if it conflicts with another extension's Tab key."
+				},
+				"codingActivity.trackExternalChanges": {
+					"type": "boolean",
+					"default": true,
+					"description": "Count lines added to workspace files that change on disk while they are not open in the editor (for example by a CLI AI agent). These are shown separately as 'Changed on disk'."
+				},
+				"codingActivity.excludedFolders": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					},
+					"default": [
+						"node_modules",
+						".git",
+						"dist",
+						"out",
+						"build",
+						".next",
+						".nuxt",
+						"coverage",
+						"__pycache__",
+						".venv",
+						"venv",
+						"target",
+						"bin",
+						"obj",
+						".gradle",
+						".idea",
+						".vscode-test"
+					],
+					"description": "Folder names ignored when watching for on-disk changes."
+				},
+				"codingActivity.showStatusBar": {
+					"type": "boolean",
+					"default": true,
+					"description": "Show today's coding time and AI share in the status bar."
+				}
+			}
+		}
+	}
 }

@@ -13,6 +13,7 @@ const {
   majoritySource,
 } = require('./classifier');
 const { bump, setMax, dayKey } = require('./storage');
+const log = require('./log');
 
 const TRACKED_SCHEMES = new Set(['file', 'untitled', 'vscode-remote', 'vscode-notebook-cell', 'vscode-vfs']);
 const SHADOW_MAX_CHARS = 2_000_000; // don't mirror huge files
@@ -151,7 +152,7 @@ class ActivityTracker {
     try {
       fn();
     } catch (err) {
-      console.error('[coding-activity]', err);
+      log.error('Unexpected error', err);
     }
   }
 
@@ -454,7 +455,11 @@ class ActivityTracker {
       for (const [p] of batch) this.baselines.delete(p);
       return;
     }
-    for (const [p, kind] of batch) this.processExternalFile(p, kind).catch(() => {});
+    for (const [p, kind] of batch) {
+      this.processExternalFile(p, kind).catch((err) => {
+        if (err.code !== 'ENOENT') log.warn(`Could not read changed file ${p}: ${err.message}`); // deleted meanwhile is normal
+      });
+    }
   }
 
   async processExternalFile(fsPath, kind) {
@@ -519,9 +524,19 @@ class ActivityTracker {
   flush(notify = true) {
     try {
       this.store.flush();
+      if (this.saveFailures >= 3) log.info('Saving stats works again.');
+      this.saveFailures = 0;
       if (notify) this.onChange('flush');
     } catch (err) {
-      console.error('[coding-activity] could not save stats:', err);
+      // Unsaved numbers stay in memory and are retried at the next flush.
+      this.saveFailures = (this.saveFailures || 0) + 1;
+      log.error(`Could not save stats (attempt ${this.saveFailures})`, err);
+      if (this.saveFailures === 3 && !this.warnedSave) {
+        this.warnedSave = true; // once per session
+        vscode.window
+          .showWarningMessage(`Coding Activity can't save your stats: ${err.message}. It will keep retrying.`, 'Show Log')
+          .then((pick) => pick && log.show());
+      }
     }
   }
 
@@ -536,7 +551,7 @@ class ActivityTracker {
     try {
       this.store.flush();
     } catch (err) {
-      console.error('[coding-activity] could not save stats:', err);
+      log.error('Could not save stats on shutdown', err);
     }
   }
 }

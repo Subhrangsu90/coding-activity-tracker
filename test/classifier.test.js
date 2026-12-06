@@ -99,3 +99,57 @@ test('unsafe keys cannot pollute prototypes', () => {
   assert.strictEqual({}.polluted, undefined);
   assert.strictEqual(o.projects.___proto__.ms, 5);
 });
+
+const tmpStore = () => fs.mkdtempSync(path.join(os.tmpdir(), 'cat-test-'));
+
+test('store: a held lock makes the save fail and keeps the unsaved numbers', () => {
+  const dir = tmpStore();
+  const s = new Store(dir, { lockWaitMs: 50 });
+  fs.writeFileSync(s.lockFile, ''); // another window is saving
+  bump(s.day('2026-12-07'), ['lines', 'manual'], 4);
+  assert.throws(() => s.flush(), /locked/);
+  assert.strictEqual(s.pending['2026-12-07'].lines.manual, 4);
+  fs.unlinkSync(s.lockFile);
+  s.flush();
+  assert.strictEqual(new Store(dir).snapshot(true).days['2026-12-07'].lines.manual, 4);
+  assert.ok(!fs.existsSync(s.lockFile), 'lock released');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('store: a lock left by a crashed window is cleared', () => {
+  const dir = tmpStore();
+  const s = new Store(dir, { lockWaitMs: 50 });
+  fs.writeFileSync(s.lockFile, '');
+  const old = new Date(Date.now() - 60_000);
+  fs.utimesSync(s.lockFile, old, old);
+  bump(s.day('2026-12-07'), ['saves'], 1);
+  s.flush();
+  assert.strictEqual(new Store(dir).snapshot(true).days['2026-12-07'].saves, 1);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('store: reading for display never moves an invalid file; a save keeps it aside', () => {
+  const dir = tmpStore();
+  const s = new Store(dir);
+  fs.writeFileSync(s.file, '{"days": {"2026-12-0'); // half-written
+  assert.deepStrictEqual(s.snapshot(true).days, {});
+  assert.strictEqual(fs.readFileSync(s.file, 'utf8'), '{"days": {"2026-12-0'); // untouched
+  bump(s.day('2026-12-07'), ['saves'], 2);
+  s.flush();
+  const kept = fs.readdirSync(dir).filter((f) => f.includes('.corrupt-'));
+  assert.strictEqual(kept.length, 1);
+  assert.strictEqual(new Store(dir).snapshot(true).days['2026-12-07'].saves, 2);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('store: reset deletes the file and pending numbers', () => {
+  const dir = tmpStore();
+  const s = new Store(dir);
+  bump(s.day('2026-12-07'), ['saves'], 1);
+  s.flush();
+  bump(s.day('2026-12-07'), ['saves'], 1);
+  s.reset();
+  assert.ok(!fs.existsSync(s.file));
+  assert.deepStrictEqual(s.snapshot(true).days, {});
+  fs.rmSync(dir, { recursive: true, force: true });
+});

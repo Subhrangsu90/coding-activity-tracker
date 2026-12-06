@@ -1,3 +1,10 @@
 .vscode/**
+.github/**
 test/**
+scripts/**
+node_modules/**
+PUBLISHING.md
+.gitignore
 **/*.vsix
+**/*.log
+**/*.tmp

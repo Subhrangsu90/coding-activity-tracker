@@ -5,11 +5,14 @@ const { Store, dayKey } = require('./storage');
 const { ActivityTracker } = require('./tracker');
 const { DashboardPanel } = require('./dashboard');
 const { toCsv, formatDuration } = require('./format');
+const log = require('./log');
 
 let tracker;
 
 function activate(context) {
+  log.init(context);
   const store = new Store(context.globalStorageUri.fsPath);
+  log.info(`Version ${context.extension.packageJSON.version}. Stats file: ${store.file}`);
 
   const status = vscode.window.createStatusBarItem('codingActivity.status', vscode.StatusBarAlignment.Right, 100);
   status.name = 'Coding Activity';
@@ -60,7 +63,13 @@ function activate(context) {
       });
       if (!target) return;
       const body = pick.ext === 'csv' ? toCsv(data) : JSON.stringify(data, null, 2);
-      await vscode.workspace.fs.writeFile(target, Buffer.from(body, 'utf8'));
+      try {
+        await vscode.workspace.fs.writeFile(target, Buffer.from(body, 'utf8'));
+      } catch (err) {
+        log.error('Export failed', err);
+        vscode.window.showErrorMessage(`Could not export: ${err.message}`);
+        return;
+      }
       vscode.window.showInformationMessage(`Exported coding activity to ${target.fsPath}`);
     }),
 
@@ -80,7 +89,13 @@ function activate(context) {
         'Delete all data'
       );
       if (ok !== 'Delete all data') return;
-      store.reset();
+      try {
+        store.reset();
+      } catch (err) {
+        log.error('Could not delete data', err);
+        vscode.window.showErrorMessage(`Could not delete the stats file: ${err.message}`);
+        return;
+      }
       refreshStatus(true);
       DashboardPanel.refresh();
       vscode.window.showInformationMessage('All coding activity data deleted.');

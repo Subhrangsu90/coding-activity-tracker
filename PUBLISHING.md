@@ -2,12 +2,11 @@
 
 ## One-time setup
 
-1. **Push the code to GitHub.** Create a public repository and push this folder to it.
-2. **Fill in the placeholders.** In `package.json`, replace `YOUR-GITHUB-USER` in `repository`, `bugs` and `homepage` with your GitHub user or organization.
-3. **Create a publisher.** Sign in at <https://marketplace.visualstudio.com/manage> with a Microsoft account and create a publisher. Put its ID in `package.json` as `"publisher"`, replacing `YOUR-PUBLISHER-ID`.
-4. **Create a Personal Access Token.** At <https://dev.azure.com>, open *User settings → Personal access tokens → New token*. Set *Organization* to **All accessible organizations** and *Scopes* to **Custom defined → Marketplace → Manage**. Copy the token.
-5. **Log in:** run `npx vsce login <publisher-id>` and paste the token.
-6. **Install the tools:** run `npm install`.
+1. **Push the code to GitHub.** Create the public repository `github.com/Subhrangsu90/coding-activity-tracker` (the URL already in `package.json`) and push this folder to it. The Marketplace page links to it for issues and README images.
+2. **Create a publisher.** Done: the publisher is `subhrangsubera` (<https://marketplace.visualstudio.com/manage/publishers/subhrangsubera>), set as `"publisher"` in `package.json`.
+3. **Create a Personal Access Token.** At <https://dev.azure.com>, open *User settings → Personal access tokens → New token*. Set *Organization* to **All accessible organizations** and *Scopes* to **Custom defined → Marketplace → Manage**. Copy the token.
+4. **Log in:** run `npx vsce login <publisher-id>` and paste the token.
+5. **Install the tools:** run `npm install`.
 
 ## Each release
 

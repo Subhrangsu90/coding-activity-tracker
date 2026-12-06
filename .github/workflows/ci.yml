@@ -21,9 +21,9 @@ jobs:
       - run: npm test
       - name: Package
         if: matrix.os == 'ubuntu-latest'
-        run: npx vsce package --out coding-activity-tracker.vsix
+        run: npx vsce package --out coding-activity-ai-tracker.vsix
       - uses: actions/upload-artifact@v4
         if: matrix.os == 'ubuntu-latest'
         with:
           name: vsix
-          path: coding-activity-tracker.vsix
+          path: coding-activity-ai-tracker.vsix

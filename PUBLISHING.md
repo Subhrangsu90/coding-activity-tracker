@@ -12,10 +12,10 @@
 
 1. Bump `version` in `package.json` (for example `0.1.1`, or `npx vsce publish patch` does it for you).
 2. Add a `## [x.y.z] - date` section to `CHANGELOG.md`.
-3. Test the build: run `npm run package`, then install the `.vsix` with `code --install-extension coding-activity-tracker-x.y.z.vsix` and try it.
+3. Test the build: run `npm run package`, then install the `.vsix` with `code --install-extension coding-activity-ai-tracker-x.y.z.vsix` and try it.
 4. Publish: run `npm run release`. This checks that no placeholders are left and that the changelog has the version, runs the tests, then uploads.
 
-The listing appears within a few minutes at `https://marketplace.visualstudio.com/items?itemName=<publisher-id>.coding-activity-tracker`.
+The listing appears within a few minutes at `https://marketplace.visualstudio.com/items?itemName=subhrangsubera.coding-activity-ai-tracker`.
 
 ## Open VSX (Cursor, VSCodium, Windsurf)
 
@@ -23,8 +23,8 @@ These editors install extensions from Open VSX, not the Microsoft Marketplace. T
 
 1. Sign in at <https://open-vsx.org> with GitHub, sign the publisher agreement, and create an access token.
 2. Run `npx ovsx create-namespace <publisher-id> -p <token>` once.
-3. For each release, run `npx ovsx publish coding-activity-tracker-x.y.z.vsix -p <token>`.
+3. For each release, run `npx ovsx publish coding-activity-ai-tracker-x.y.z.vsix -p <token>`.
 
 ## Note on the extension ID
 
-The data folder is named after the extension ID (`<publisher>.coding-activity-tracker`). Builds made with the old `local-dev` publisher keep their data in `globalStorage/local-dev.coding-activity-tracker/`. To keep that history, copy its `activity.json` into the new folder before first use of the published version.
+The data folder is named after the extension ID (`subhrangsubera.coding-activity-ai-tracker`). Builds made with the old `local-dev` publisher keep their data in `globalStorage/local-dev.coding-activity-tracker/`. To keep that history, copy its `activity.json` into the new folder before first use of the published version.

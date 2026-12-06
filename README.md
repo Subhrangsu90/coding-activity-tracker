@@ -36,7 +36,7 @@ It also works in VS Code-based editors such as Cursor, Windsurf and VSCodium.
 
 Search for **Coding Activity Tracker** in the Extensions view (`Ctrl+Shift+X`) and click *Install*. Tracking starts right away; there is nothing to configure.
 
-For an offline install, download the `.vsix` file and run `code --install-extension coding-activity-tracker-0.1.0.vsix`, or use *Install from VSIX…* in the Extensions view's `…` menu.
+For an offline install, download the `.vsix` file and run `code --install-extension coding-activity-ai-tracker-0.1.0.vsix`, or use *Install from VSIX…* in the Extensions view's `…` menu.
 
 ## Settings
 
@@ -78,7 +78,7 @@ With several VS Code windows open, all of them add to the same file. In a remote
 ```sh
 npm install         # dev tools (vsce)
 npm test            # unit tests for the edit classifier and storage (plain Node, no VS Code needed)
-npm run package     # build coding-activity-tracker-<version>.vsix
+npm run package     # build coding-activity-ai-tracker-<version>.vsix
 ```
 
 Press `F5` in VS Code to start a second window with the extension loaded. To publish a release, see [PUBLISHING.md](PUBLISHING.md).

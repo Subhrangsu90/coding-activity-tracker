@@ -1,94 +1,77 @@
 # Coding Activity Tracker
 
-A VS Code extension that tracks your coding activity and shows how much of your code you **typed by hand**, **pasted**, or got from **AI**. Everything stays in a local JSON file on your computer. Nothing is uploaded, and no source code is stored, only counts.
+See how much time you spend coding, and how much of your code you **typed by hand**, **pasted**, or got from **AI**.
 
-It also works in VS Code-based editors such as Cursor, Windsurf and VSCodium.
+Everything stays on your computer. No source code is stored, nothing is uploaded, and there is no telemetry.
 
-## What it tracks
+## Features
 
-| Metric | How |
+- **Active coding time**: counted only while you're actually working in the editor. Idle time and time away from the window don't count.
+- **Where your code comes from**: new lines split into typed by hand, pasted, AI completions and chat, AI agents, and files changed on disk.
+- **AI share**: the percentage of new lines written by AI, today and over time.
+- **Dashboard**: daily charts, time of day, languages, projects, and a daily table, for today, 7, 30 or 90 days, or all time.
+- **Status bar**: today's coding time and AI share, always visible.
+- **More stats**: sessions, longest session, focus sessions (25 min or more), streak, typing pace, deleted lines, undo/redo, saves, and debug time.
+- **Export**: download your data as CSV or JSON.
+
+Works in VS Code 1.85 or later, and in VS Code-based editors such as Cursor, Windsurf and VSCodium.
+
+## Getting started
+
+Install the extension. Tracking starts right away, with nothing to set up.
+
+Click the time in the status bar (bottom right) to open the dashboard, or run these commands from the Command Palette (`Ctrl+Shift+P`, or `Cmd+Shift+P` on Mac):
+
+| Command | What it does |
 | --- | --- |
-| Active coding time | Time between editor events (typing, cursor moves, scrolling, switching files) while the window is focused. Gaps longer than the idle timeout (3 min by default) don't count. |
-| Window-open time | Time the editor window is focused, active or not. |
-| Sessions, longest session, focus sessions | A session ends after an idle gap. Sessions of 25 min or more count as focus sessions. |
-| Lines & characters **typed by hand** | Single keystrokes, Enter with auto-indent, auto-closed brackets, IntelliSense word completions. |
-| Lines & characters **pasted** | Inserted text that matches the clipboard. |
-| Lines & characters from **AI completions & chat** | An inline suggestion accepted with Tab or Ctrl+→, or a block of code inserted at once into the file you're editing that isn't from the clipboard. |
-| Lines & characters from **AI agents & background edits** | Changes to files you're not currently in, or made while the window isn't focused (agent mode, Claude Code, and similar). |
-| Lines **changed on disk** | Lines added to workspace files that aren't open in the editor (CLI tools). Changes to more than 25 files at once, such as a git checkout or a package install, are skipped. |
-| AI share | AI lines ÷ all lines added in the editor. |
-| Per language, per project, per hour of day | Time and lines, broken down. |
-| Other | Keystroke edits, typing pace, deleted lines, undo/redo, saves, debug sessions and time, terminals opened, streak. |
+| Coding Activity: Show Dashboard | Opens charts and tables |
+| Coding Activity: Pause / Resume Tracking | Stops counting until you resume |
+| Coding Activity: Export Data (JSON or CSV) | Saves your data to a file |
+| Coding Activity: Open Raw Data File | Shows the stored data |
+| Coding Activity: Delete All Tracked Data | Deletes everything, after asking |
 
-**How lines are counted.** While you work on a line, the characters each source adds to it are summed. When you press Enter or move to another line, the line goes to whichever source wrote most of it, provided it gained at least 3 non-space characters. Multi-line blocks count each new non-blank line, and lines that were only re-indented or kept unchanged inside a replaced block don't count. Reformatting, format-on-save, renames and undo/redo are not counted as new code.
+## How code is classified
 
-## Using it
+| Source | Counted when |
+| --- | --- |
+| Typed by hand | You type: single keystrokes, Enter with auto-indent, auto-closed brackets, short IntelliSense completions. |
+| Pasted | Inserted text matches your clipboard. |
+| AI completions & chat | You accept an inline suggestion with Tab or `Ctrl+→` (`Cmd+→` on Mac), or a block of code appears at once in the file you're editing and didn't come from the clipboard. |
+| AI agents | A file changes while you're working in another file or window, as when Copilot agent mode, Claude Code or similar tools edit files. |
+| Changed on disk | Lines are added to workspace files that aren't open in the editor, for example by a command-line tool. |
 
-- **Status bar** (bottom right): today's active time and AI share. Click it to open the dashboard.
-- **Command Palette** (`Ctrl+Shift+P`), under "Coding Activity":
-  - *Show Dashboard*: charts and tables for today, 7, 30 or 90 days, or all time
-  - *Pause / Resume Tracking*
-  - *Export Data (JSON or CSV)*
-  - *Open Raw Data File*
-  - *Delete All Tracked Data*
-
-## Install
-
-Search for **Coding Activity Tracker** in the Extensions view (`Ctrl+Shift+X`) and click *Install*. Tracking starts right away; there is nothing to configure.
-
-For an offline install, download the `.vsix` file and run `code --install-extension coding-activity-ai-tracker-0.1.0.vsix`, or use *Install from VSIX…* in the Extensions view's `…` menu.
+A line counts once it gains at least 3 non-space characters, and it goes to whichever source wrote most of it. Reformatting, format-on-save, renames, and undo/redo don't count as new code. Changes to more than 25 files at once, such as a git checkout or a package install, are skipped.
 
 ## Settings
 
-| Setting | Default | |
+| Setting | Default | Description |
 | --- | --- | --- |
-| `codingActivity.idleTimeoutMinutes` | `3` | Idle gap after which time stops counting |
-| `codingActivity.detectInlineSuggestionAccept` | `true` | Catch Tab / Ctrl+→ on inline AI suggestions. Turn off if it conflicts with another extension's Tab key. |
-| `codingActivity.trackExternalChanges` | `true` | Count lines added on disk to files that aren't open |
-| `codingActivity.excludedFolders` | `node_modules`, `.git`, `dist`, … | Folders ignored for on-disk changes |
-| `codingActivity.showStatusBar` | `true` | Show the status bar item |
-
-## Limitations
-
-VS Code's API doesn't say *where* an edit came from, so sources are inferred from what the edit looks like. That is accurate for everyday typing, pasting and AI completions, but:
-
-- Multi-line snippets and large code actions (quick fixes, auto-imports) may be counted as AI.
-- An AI suggestion accepted some other way than Tab or Ctrl+→ is detected by its size, so a very short one (a single word) can count as typed.
-- For files that change on disk without being open, changes are counted from the second change on, because the extension needs a previous version to compare against. New files count right away.
-- Each VS Code window saves its numbers every 30 seconds, so a window that crashes can lose up to 30 seconds of stats.
+| `codingActivity.idleTimeoutMinutes` | `3` | Minutes without activity after which time stops counting. |
+| `codingActivity.detectInlineSuggestionAccept` | `true` | Detect inline AI suggestions accepted with Tab or `Ctrl+→` (`Cmd+→` on Mac). Turn off if it conflicts with another extension's Tab key. |
+| `codingActivity.trackExternalChanges` | `true` | Count lines added to files that change on disk while not open. |
+| `codingActivity.excludedFolders` | `node_modules`, `.git`, `dist`, … | Folders ignored when watching for on-disk changes. |
+| `codingActivity.showStatusBar` | `true` | Show today's time and AI share in the status bar. |
 
 ## Privacy
 
-- Data is stored in `activity.json` in VS Code's storage folder for this extension, on your computer. Run *Coding Activity: Open Raw Data File* to see it.
-- Only counts are stored: times, line and character counts, language IDs and workspace folder names. No source code, file contents or file names are stored.
-- The extension makes no network requests and sends no telemetry.
-- The clipboard is read only at the moment you insert text, to tell a paste from other insertions. Its content is compared, never stored.
-- *Delete All Tracked Data* removes the file. Uninstalling the extension doesn't delete it.
+- Data is saved in a local file, `activity.json`, in VS Code's storage folder for this extension.
+- Only numbers are stored: times, line and character counts, language names, and workspace folder names. No code, file contents or file names.
+- The clipboard is checked only when you insert text, to recognize a paste. Its content is never stored.
+- No network requests and no telemetry.
+- *Delete All Tracked Data* removes the file. Uninstalling the extension doesn't.
 
-With several VS Code windows open, all of them add to the same file. In a remote window (SSH, WSL, Dev Containers) the extension runs on the remote machine and keeps that machine's numbers there. It also runs in Restricted Mode, because it never runs code from the workspace.
+## Good to know
+
+- VS Code doesn't report where an edit came from, so sources are estimated from what each edit looks like. This is reliable for typing, pasting and AI completions, but multi-line snippets and large quick fixes may count as AI, and a one-word AI suggestion accepted without Tab may count as typed.
+- For a file that isn't open, changes on disk count from its second change, because the first one gives the extension a version to compare against. New files count right away.
+- With several VS Code windows open, all of them add to the same totals. In a remote window (SSH, WSL, Dev Containers), stats are kept on the remote machine.
+- Stats are saved every 30 seconds, so a crash can lose up to the last 30 seconds.
 
 ## Troubleshooting
 
-- **Something looks wrong or isn't counted:** open *View → Output* and pick **Coding Activity** in the dropdown. Errors are logged there; please include them when you report an issue.
-- **Tab no longer accepts suggestions the way you expect:** turn off `codingActivity.detectInlineSuggestionAccept`. AI completions are then detected by their size only.
-- **Numbers seem low after a crash:** each window saves every 30 seconds, so up to 30 seconds can be lost.
+- **Tab doesn't accept suggestions as expected:** turn off `codingActivity.detectInlineSuggestionAccept`.
+- **Something isn't counted correctly:** open *View → Output*, choose **Coding Activity**, and include what's there when you [report an issue](https://github.com/Subhrangsu90/coding-activity-tracker/issues).
 
-## Development
+## License
 
-```sh
-npm install         # dev tools (vsce)
-npm test            # unit tests for the edit classifier and storage (plain Node, no VS Code needed)
-npm run package     # build coding-activity-ai-tracker-<version>.vsix
-```
-
-Press `F5` in VS Code to start a second window with the extension loaded. To publish a release, see [PUBLISHING.md](PUBLISHING.md).
-
-| File | Purpose |
-| --- | --- |
-| `src/extension.js` | Activation, commands, status bar |
-| `src/tracker.js` | Listens to editor events and records time, edits and lines |
-| `src/classifier.js` | Pure logic that decides manual, paste, AI or agent (unit-tested) |
-| `src/storage.js` | JSON storage with a lock file, safe when several windows are open |
-| `src/log.js` | Output channel for errors |
-| `src/dashboard.js`, `media/` | Dashboard webview |
-| `scripts/` | Icon generator and pre-release check |
+[MIT](LICENSE)

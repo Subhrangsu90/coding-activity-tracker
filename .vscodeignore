@@ -4,6 +4,7 @@ test/**
 scripts/**
 node_modules/**
 PUBLISHING.md
+CONTRIBUTING.md
 .gitignore
 **/*.vsix
 **/*.log

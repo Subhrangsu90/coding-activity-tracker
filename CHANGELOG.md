@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.1] - 2026-12-07
+
+- Clearer Marketplace page: features, getting started, how code is classified, settings, privacy and troubleshooting.
+- Mac keyboard shortcuts listed alongside Windows and Linux ones.
+
 ## [0.1.0] - 2026-12-07
 
 First release.

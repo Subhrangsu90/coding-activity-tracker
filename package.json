@@ -2,7 +2,7 @@
 	"name": "coding-activity-ai-tracker",
 	"displayName": "Coding Activity Tracker",
 	"description": "Tracks your coding time and how much code you type by hand, paste, or get from AI. All data stays on your machine.",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"private": true,
 	"publisher": "subhrangsubera",
 	"author": {

@@ -1,0 +1,24 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Run Extension",
+      "type": "extensionHost",
+      "request": "launch",
+      "args": [
+        "--extensionDevelopmentPath=${workspaceFolder}",
+        // Live Share's web requests trigger a harmless Node debugger error ("Missing dataLength in event").
+        "--disable-extension",
+        "ms-vsliveshare.vsliveshare"
+      ]
+    },
+    {
+      // Quietest option: only this extension runs. AI tools such as Copilot are off too,
+      // so use "Run Extension" when you want to test AI detection.
+      "name": "Run Extension (no other extensions)",
+      "type": "extensionHost",
+      "request": "launch",
+      "args": ["--disable-extensions", "--extensionDevelopmentPath=${workspaceFolder}"]
+    }
+  ]
+}

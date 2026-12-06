@@ -1,0 +1,544 @@
+'use strict';
+const vscode = require('vscode');
+const fs = require('fs');
+const path = require('path');
+const {
+  classifyEdit,
+  isTypingLike,
+  lineDiff,
+  nonBlankLines,
+  nonWsLength,
+  newlineCount,
+  normalizeEol,
+  majoritySource,
+} = require('./classifier');
+const { bump, setMax, dayKey } = require('./storage');
+
+const TRACKED_SCHEMES = new Set(['file', 'untitled', 'vscode-remote', 'vscode-notebook-cell', 'vscode-vfs']);
+const SHADOW_MAX_CHARS = 2_000_000; // don't mirror huge files
+const AI_ACCEPT_WINDOW_MS = 1500;
+const SAVE_WINDOW_MS = 5000;
+const DEEP_WORK_MS = 25 * 60_000;
+const TICK_MS = 15_000;
+const FLUSH_MS = 30_000;
+const MIN_LINE_CHARS = 3; // a line counts once 3+ non-space characters were added to it
+const EXTERNAL_DEBOUNCE_MS = 1500;
+const EXTERNAL_BULK_LIMIT = 25; // more files than this at once = git checkout / install: skip
+const EXTERNAL_QUEUE_MAX = 500;
+const EXTERNAL_MAX_BYTES = 1_000_000;
+const BASELINE_CACHE_LIMIT = 300;
+const SKIP_FILE = /(\.(lock|log|map|min\.js|min\.css|svg|ipynb)$)|(^(package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$)/i;
+
+const EXT_LANG = {
+  '.js': 'javascript', '.mjs': 'javascript', '.cjs': 'javascript', '.jsx': 'javascriptreact',
+  '.ts': 'typescript', '.tsx': 'typescriptreact', '.py': 'python', '.java': 'java', '.c': 'c',
+  '.h': 'c', '.cpp': 'cpp', '.cc': 'cpp', '.hpp': 'cpp', '.cs': 'csharp', '.go': 'go', '.rs': 'rust',
+  '.rb': 'ruby', '.php': 'php', '.swift': 'swift', '.kt': 'kotlin', '.dart': 'dart', '.html': 'html',
+  '.css': 'css', '.scss': 'scss', '.json': 'json', '.md': 'markdown', '.yml': 'yaml', '.yaml': 'yaml',
+  '.sh': 'shellscript', '.ps1': 'powershell', '.sql': 'sql', '.vue': 'vue', '.svelte': 'svelte',
+  '.xml': 'xml', '.lua': 'lua', '.r': 'r', '.scala': 'scala',
+};
+
+class ActivityTracker {
+  /**
+   * @param {vscode.ExtensionContext} context
+   * @param {import('./storage').Store} store
+   * @param {(reason: 'tick'|'flush'|'state') => void} onChange
+   */
+  constructor(context, store, onChange) {
+    this.context = context;
+    this.store = store;
+    this.onChange = onChange || (() => {});
+    this.paused = context.globalState.get('codingActivity.paused', false);
+
+    this.anchor = 0; // last activity time still counting toward active time
+    this.lastSeen = 0; // last activity time at all (for session breaks)
+    this.sessionMs = 0;
+    this.deepCounted = false;
+    this.lastTick = Date.now();
+    this.ctxLang = null;
+    this.ctxProject = null;
+
+    this.shadows = new Map(); // uri -> text mirror, to know what an edit replaced
+    this.baselines = new Map(); // fsPath -> last known content of files not open
+    this.lineAcc = new Map(); // uri -> line currently being written
+    this.aiAcceptAt = 0;
+    this.savingSince = new Map(); // uri -> time onWillSave fired
+    this.debugStarts = new Map();
+    this.externalQueue = new Map();
+    this.externalOverflow = false;
+    this.externalTimer = null;
+    this.watcher = null;
+    this.disposables = [];
+  }
+
+  start() {
+    const ws = vscode.workspace;
+    const win = vscode.window;
+    for (const doc of ws.textDocuments) this.initShadow(doc);
+
+    this.disposables.push(
+      ws.onDidOpenTextDocument((d) => this.initShadow(d)),
+      ws.onDidCloseTextDocument((d) => this.onClose(d)),
+      ws.onDidChangeTextDocument((e) => this.safe(() => this.onDocChange(e))),
+      ws.onWillSaveTextDocument((e) => this.onWillSave(e)),
+      ws.onDidSaveTextDocument((d) => this.savingSince.delete(d.uri.toString())),
+      win.onDidChangeActiveTextEditor(() => {
+        this.finishAllLines();
+        this.touch();
+      }),
+      win.onDidChangeTextEditorSelection((e) => {
+        if (e.textEditor === win.activeTextEditor) this.touch();
+      }),
+      win.onDidChangeTextEditorVisibleRanges((e) => {
+        if (e.textEditor === win.activeTextEditor) this.touch();
+      }),
+      win.onDidChangeWindowState((s) => this.onWindowState(s)),
+      win.onDidOpenTerminal(() => this.count(['terminalsOpened'])),
+      win.onDidChangeActiveTerminal(() => this.touch()),
+      vscode.debug.onDidStartDebugSession((s) => {
+        this.debugStarts.set(s.id, Date.now());
+        this.count(['debugSessions']);
+        this.touch();
+      }),
+      vscode.debug.onDidTerminateDebugSession((s) => {
+        const start = this.debugStarts.get(s.id);
+        this.debugStarts.delete(s.id);
+        if (start && !this.paused) {
+          const ms = Math.min(Date.now() - start, 8 * 3600_000);
+          bump(this.day(Date.now()), ['debugMs'], ms);
+        }
+      }),
+      ws.onDidChangeConfiguration((e) => {
+        if (
+          e.affectsConfiguration('codingActivity.trackExternalChanges') ||
+          e.affectsConfiguration('codingActivity.excludedFolders')
+        ) {
+          this.setupWatcher();
+        }
+        if (e.affectsConfiguration('codingActivity')) this.onChange('state');
+      })
+    );
+
+    this.setupWatcher();
+    this.tickTimer = setInterval(() => this.safe(() => this.tick()), TICK_MS);
+    this.flushTimer = setInterval(() => this.flush(), FLUSH_MS);
+    this.touch();
+  }
+
+  // ---------------------------------------------------------------- helpers
+
+  cfg() {
+    return vscode.workspace.getConfiguration('codingActivity');
+  }
+
+  idleMs() {
+    const m = Number(this.cfg().get('idleTimeoutMinutes', 3)) || 3;
+    return Math.min(30, Math.max(1, m)) * 60_000;
+  }
+
+  day(now) {
+    return this.store.day(dayKey(new Date(now)));
+  }
+
+  count(keys, n = 1) {
+    if (this.paused) return;
+    bump(this.day(Date.now()), keys, n);
+    this.onChange('tick');
+  }
+
+  safe(fn) {
+    try {
+      fn();
+    } catch (err) {
+      console.error('[coding-activity]', err);
+    }
+  }
+
+  isTracked(doc) {
+    return TRACKED_SCHEMES.has(doc.uri.scheme) && doc.languageId !== 'log';
+  }
+
+  projectFor(uri) {
+    const folder = uri && vscode.workspace.getWorkspaceFolder(uri);
+    return folder ? folder.name : vscode.workspace.name || 'No folder';
+  }
+
+  updateContext() {
+    const ed = vscode.window.activeTextEditor;
+    if (ed && this.isTracked(ed.document)) {
+      this.ctxLang = ed.document.languageId;
+      this.ctxProject = this.projectFor(ed.document.uri);
+    } else {
+      this.ctxLang = null;
+      this.ctxProject = vscode.workspace.name || null;
+    }
+  }
+
+  // ------------------------------------------------------------------- time
+
+  /** Register activity at `now`. Time between two activities counts if shorter than the idle timeout. */
+  touch(now = Date.now(), ignoreFocus = false) {
+    if (this.paused) return;
+    if (!ignoreFocus && !vscode.window.state.focused) return;
+    const idle = this.idleMs();
+    if (this.anchor && now - this.anchor <= idle) this.creditTime(now - this.anchor, now);
+    if (!this.lastSeen || now - this.lastSeen > idle) {
+      this.finishAllLines();
+      this.sessionMs = 0;
+      this.deepCounted = false;
+      bump(this.day(now), ['sessions'], 1);
+    }
+    this.anchor = now;
+    this.lastSeen = now;
+    this.updateContext();
+    this.onChange('tick');
+  }
+
+  creditTime(delta, now) {
+    if (delta <= 0) return;
+    const day = this.day(now);
+    bump(day, ['activeMs'], delta);
+    bump(day, ['hours', String(new Date(now).getHours())], delta);
+    if (this.ctxLang) bump(day, ['languages', this.ctxLang, 'ms'], delta);
+    if (this.ctxProject) bump(day, ['projects', this.ctxProject, 'ms'], delta);
+    this.sessionMs += delta;
+    setMax(day, 'longestSessionMs', this.sessionMs);
+    if (!this.deepCounted && this.sessionMs >= DEEP_WORK_MS) {
+      this.deepCounted = true;
+      bump(day, ['deepWorkSessions'], 1);
+    }
+  }
+
+  onWindowState(state) {
+    if (state.focused) {
+      this.touch();
+    } else {
+      this.touch(Date.now(), true); // count up to the moment you left
+      this.anchor = 0; // time away from the window doesn't count
+      this.finishAllLines();
+      this.flush();
+    }
+  }
+
+  tick() {
+    const now = Date.now();
+    const delta = Math.min(now - this.lastTick, 2 * TICK_MS); // a sleeping laptop doesn't count
+    this.lastTick = now;
+    if (this.paused) return;
+    if (vscode.window.state.focused) bump(this.day(now), ['focusedMs'], delta);
+    if (this.lastSeen && now - this.lastSeen > this.idleMs()) {
+      this.finishAllLines();
+      this.anchor = 0;
+    }
+    this.onChange('tick');
+  }
+
+  // ------------------------------------------------------------------ edits
+
+  initShadow(doc) {
+    if (!this.isTracked(doc)) return;
+    const text = doc.getText();
+    if (text.length <= SHADOW_MAX_CHARS) this.shadows.set(doc.uri.toString(), text);
+  }
+
+  applyShadow(doc, key, shadow, changes) {
+    let s = shadow;
+    const ordered = [...changes].sort((a, b) => b.offset - a.offset);
+    for (const c of ordered) s = s.slice(0, c.offset) + c.rawText + s.slice(c.offset + c.rangeLength);
+    if (changes.length > 1 && s.length !== doc.getText().length) s = doc.getText(); // resync
+    if (s.length > SHADOW_MAX_CHARS) this.shadows.delete(key);
+    else this.shadows.set(key, s);
+  }
+
+  onWillSave(e) {
+    const key = e.document.uri.toString();
+    this.savingSince.set(key, Date.now());
+    if (e.reason === vscode.TextDocumentSaveReason.Manual) this.count(['saves']);
+  }
+
+  onClose(doc) {
+    const key = doc.uri.toString();
+    this.finishLine(key);
+    const shadow = this.shadows.get(key);
+    if (shadow !== undefined && doc.uri.scheme === 'file') this.setBaseline(doc.uri.fsPath, shadow);
+    this.shadows.delete(key);
+    this.savingSince.delete(key);
+  }
+
+  onDocChange(e) {
+    const doc = e.document;
+    if (!e.contentChanges.length || !this.isTracked(doc)) return;
+    const key = doc.uri.toString();
+    const shadow = this.shadows.get(key);
+    const changes = e.contentChanges.map((c) => ({
+      text: normalizeEol(c.text),
+      removed: shadow !== undefined ? normalizeEol(shadow.substr(c.rangeOffset, c.rangeLength)) : null,
+      line: c.range.start.line,
+      offset: c.rangeOffset,
+      rangeLength: c.rangeLength,
+      rawText: c.text,
+    }));
+    if (shadow !== undefined) this.applyShadow(doc, key, shadow, changes);
+    if (this.paused) return;
+
+    const now = Date.now();
+    const win = vscode.window;
+    const isActiveEditor = !!win.activeTextEditor && win.activeTextEditor.document === doc;
+    const windowFocused = win.state.focused;
+    const aiAcceptPending = isActiveEditor && now - this.aiAcceptAt < AI_ACCEPT_WINDOW_MS;
+    if (aiAcceptPending) this.aiAcceptAt = 0;
+    const savingAt = this.savingSince.get(key);
+
+    const ev = {
+      changes,
+      isActiveEditor,
+      windowFocused,
+      aiAcceptPending,
+      isUndoRedo:
+        e.reason === vscode.TextDocumentChangeReason.Undo || e.reason === vscode.TextDocumentChangeReason.Redo,
+      inSaveWindow: !!savingAt && now - savingAt < SAVE_WINDOW_MS,
+      clipboard: null,
+    };
+    const meta = { now, key, lang: doc.languageId, project: this.projectFor(doc.uri) };
+
+    const needsClipboard =
+      isActiveEditor && windowFocused && !aiAcceptPending && !ev.isUndoRedo && changes.some((c) => !isTypingLike(c.text));
+    if (!needsClipboard) {
+      this.recordEdit(ev, meta);
+      return;
+    }
+    vscode.env.clipboard.readText().then(
+      (t) => {
+        ev.clipboard = normalizeEol(t);
+        this.safe(() => this.recordEdit(ev, meta));
+      },
+      () => this.safe(() => this.recordEdit(ev, meta))
+    );
+  }
+
+  recordEdit(ev, meta) {
+    const source = classifyEdit(ev);
+    const day = this.day(meta.now);
+
+    if (source === 'undo') bump(day, ['undoRedo'], 1);
+    if (source !== 'undo' && source !== 'ignore') {
+      const inserted = ev.changes.map((c) => c.text).join('');
+      const removed = ev.changes.map((c) => c.removed || '').join('');
+      bump(day, ['deletedChars'], nonWsLength(removed));
+      bump(day, ['deletedLines'], Math.max(0, newlineCount(removed) - newlineCount(inserted)));
+
+      if (source !== 'delete') {
+        const chars = nonWsLength(inserted);
+        bump(day, ['chars', source], chars);
+        bump(day, ['languages', meta.lang, 'chars', source], chars);
+        if (source === 'manual') bump(day, ['keystrokes'], 1);
+        else bump(day, ['inserts', source], 1);
+        this.countLines(source, ev, meta);
+      }
+    }
+    if (ev.isActiveEditor && ev.windowFocused) this.touch(meta.now);
+    else this.onChange('tick');
+  }
+
+  /**
+   * Lines are attributed when they're finished. While you type on a line, the
+   * characters each source added to it are summed; when you press Enter or move
+   * on, the line goes to whichever source wrote most of it. Multi-line blocks
+   * (AI completions, pastes, agent edits) count their new lines directly.
+   */
+  countLines(source, ev, meta) {
+    const { changes } = ev;
+    const blockMode = !ev.isActiveEditor || source === 'agent' || (changes.length > 1 && source !== 'manual');
+    if (blockMode) {
+      let added = 0;
+      for (const c of changes) added += lineDiff(c.removed || '', c.text).added;
+      this.creditLines(source, added, meta);
+      return;
+    }
+    // Single change, or multi-cursor typing (count it once, on the first cursor).
+    const c = changes.reduce((a, b) => (b.offset < a.offset ? b : a));
+    const segs = c.text.split('\n');
+    this.accAdd(meta, c.line, source, segs[0]);
+    if (segs.length > 1) {
+      this.finishLine(meta.key);
+      if (segs.length > 2) {
+        const middle = segs.slice(1, -1).join('\n');
+        this.creditLines(source, lineDiff(c.removed || '', middle).added, meta);
+      }
+      this.accAdd(meta, c.line + segs.length - 1, source, segs[segs.length - 1]);
+    }
+  }
+
+  accAdd(meta, line, source, text) {
+    let acc = this.lineAcc.get(meta.key);
+    if (acc && acc.line !== line) {
+      this.finishLine(meta.key);
+      acc = undefined;
+    }
+    if (!acc) {
+      acc = { line, chars: {}, lang: meta.lang, project: meta.project };
+      this.lineAcc.set(meta.key, acc);
+    }
+    const n = nonWsLength(text);
+    if (n) acc.chars[source] = (acc.chars[source] || 0) + n;
+  }
+
+  finishLine(key) {
+    const acc = this.lineAcc.get(key);
+    if (!acc) return;
+    this.lineAcc.delete(key);
+    const src = majoritySource(acc.chars, MIN_LINE_CHARS);
+    if (src) this.creditLines(src, 1, { now: Date.now(), lang: acc.lang, project: acc.project });
+  }
+
+  finishAllLines() {
+    for (const key of [...this.lineAcc.keys()]) this.finishLine(key);
+  }
+
+  creditLines(source, n, meta) {
+    if (!n || this.paused) return;
+    const day = this.day(meta.now);
+    bump(day, ['lines', source], n);
+    if (meta.lang) bump(day, ['languages', meta.lang, 'lines', source], n);
+    if (meta.project) bump(day, ['projects', meta.project, 'lines', source], n);
+  }
+
+  // ------------------------------------------------------ AI accept (Tab key)
+
+  markAiAccept() {
+    this.aiAcceptAt = Date.now();
+  }
+
+  // ------------------------------------------------- on-disk (external) edits
+
+  setupWatcher() {
+    if (this.watcher) {
+      this.watcher.dispose();
+      this.watcher = null;
+    }
+    if (!this.cfg().get('trackExternalChanges', true)) return;
+    if (!vscode.workspace.workspaceFolders || !vscode.workspace.workspaceFolders.length) return;
+    this.watcher = vscode.workspace.createFileSystemWatcher('**/*', false, false, true);
+    this.watcher.onDidCreate((uri) => this.queueExternal(uri, 'create'));
+    this.watcher.onDidChange((uri) => this.queueExternal(uri, 'change'));
+  }
+
+  isExcludedPath(uri) {
+    const excluded = new Set(this.cfg().get('excludedFolders', []));
+    const parts = uri.fsPath.split(/[\\/]/);
+    const base = parts[parts.length - 1] || '';
+    return SKIP_FILE.test(base) || parts.some((p) => excluded.has(p));
+  }
+
+  queueExternal(uri, kind) {
+    if (this.paused || uri.scheme !== 'file' || this.isExcludedPath(uri)) return;
+    const key = uri.toString();
+    if (vscode.workspace.textDocuments.some((d) => d.uri.toString() === key)) return; // editor events cover it
+    if (this.externalQueue.size >= EXTERNAL_QUEUE_MAX) this.externalOverflow = true;
+    if (!this.externalOverflow) {
+      const prev = this.externalQueue.get(uri.fsPath);
+      this.externalQueue.set(uri.fsPath, prev === 'create' ? 'create' : kind);
+    }
+    clearTimeout(this.externalTimer);
+    this.externalTimer = setTimeout(() => this.processExternal(), EXTERNAL_DEBOUNCE_MS);
+  }
+
+  processExternal() {
+    const batch = [...this.externalQueue];
+    const overflow = this.externalOverflow;
+    this.externalQueue.clear();
+    this.externalOverflow = false;
+    if (overflow || batch.length > EXTERNAL_BULK_LIMIT) {
+      // Many files at once: a git checkout, install, or build. Not someone writing code.
+      for (const [p] of batch) this.baselines.delete(p);
+      return;
+    }
+    for (const [p, kind] of batch) this.processExternalFile(p, kind).catch(() => {});
+  }
+
+  async processExternalFile(fsPath, kind) {
+    const stat = await fs.promises.stat(fsPath);
+    if (!stat.isFile() || stat.size > EXTERNAL_MAX_BYTES) return;
+    const buf = await fs.promises.readFile(fsPath);
+    if (buf.subarray(0, 8000).includes(0)) return; // binary
+    const text = normalizeEol(buf.toString('utf8'));
+    const base = this.baselines.get(fsPath);
+    this.setBaseline(fsPath, text);
+
+    let added;
+    let chars;
+    if (base !== undefined) {
+      added = lineDiff(base, text).added;
+      chars = Math.max(0, nonWsLength(text) - nonWsLength(base));
+    } else if (kind === 'create') {
+      added = nonBlankLines(text);
+      chars = nonWsLength(text);
+    } else {
+      return; // first time we see this file: remember it, count from the next change
+    }
+    if (!added || this.paused) return;
+    const now = Date.now();
+    const ext = path.extname(fsPath).toLowerCase();
+    const meta = {
+      now,
+      lang: EXT_LANG[ext] || (ext ? ext.slice(1) : 'plaintext'),
+      project: this.projectFor(vscode.Uri.file(fsPath)),
+    };
+    const day = this.day(now);
+    bump(day, ['chars', 'external'], chars);
+    bump(day, ['languages', meta.lang, 'chars', 'external'], chars);
+    bump(day, ['inserts', 'external'], 1);
+    this.creditLines('external', added, meta);
+    this.onChange('tick');
+  }
+
+  setBaseline(fsPath, text) {
+    if (text.length > EXTERNAL_MAX_BYTES) return;
+    this.baselines.delete(fsPath);
+    this.baselines.set(fsPath, text);
+    if (this.baselines.size > BASELINE_CACHE_LIMIT) this.baselines.delete(this.baselines.keys().next().value);
+  }
+
+  // ---------------------------------------------------------------- control
+
+  async togglePause() {
+    if (!this.paused) {
+      this.touch(Date.now(), true);
+      this.finishAllLines();
+      this.flush();
+    }
+    this.paused = !this.paused;
+    this.anchor = 0;
+    await this.context.globalState.update('codingActivity.paused', this.paused);
+    this.onChange('state');
+    return this.paused;
+  }
+
+  /** Save pending stats. `notify: false` is for callers that are themselves reacting to a flush (the dashboard). */
+  flush(notify = true) {
+    try {
+      this.store.flush();
+      if (notify) this.onChange('flush');
+    } catch (err) {
+      console.error('[coding-activity] could not save stats:', err);
+    }
+  }
+
+  dispose() {
+    clearInterval(this.tickTimer);
+    clearInterval(this.flushTimer);
+    clearTimeout(this.externalTimer);
+    this.touch(Date.now());
+    this.finishAllLines();
+    if (this.watcher) this.watcher.dispose();
+    for (const d of this.disposables) d.dispose();
+    try {
+      this.store.flush();
+    } catch (err) {
+      console.error('[coding-activity] could not save stats:', err);
+    }
+  }
+}
+
+module.exports = { ActivityTracker };

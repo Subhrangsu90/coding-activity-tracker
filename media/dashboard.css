@@ -1,0 +1,400 @@
+/* Series colors: validated categorical palette (light + dark steps). Chrome follows the VS Code theme. */
+body {
+  --c-manual: #257de0;
+  --c-ai: #f47230;
+  --c-agent: #00b894;
+  --c-paste: #f2a600;
+  --c-external: #ee7fac;
+  --c-time: #257de0;
+  --gridline: #e7e7e7;
+  --axis: #c2c2c2;
+  --track: rgba(11, 11, 11, 0.07);
+  --hover: rgba(11, 11, 11, 0.05);
+  --border: var(--vscode-panel-border, rgba(11, 11, 11, 0.1));
+  --text: var(--vscode-foreground);
+  --text-2: var(--vscode-descriptionForeground);
+  --surface: var(--vscode-editor-background);
+}
+body.vscode-dark,
+body.vscode-high-contrast {
+  --c-manual: #338ced;
+  --c-ai: #e76624;
+  --c-agent: #00a888;
+  --c-paste: #d28e05;
+  --c-external: #e24d8b;
+  --c-time: #338ced;
+  --gridline: #303030;
+  --axis: #474747;
+  --track: rgba(255, 255, 255, 0.08);
+  --hover: rgba(255, 255, 255, 0.06);
+  --border: var(--vscode-panel-border, rgba(255, 255, 255, 0.1));
+}
+body.vscode-high-contrast-light {
+  --c-manual: #257de0;
+  --c-ai: #f47230;
+  --c-agent: #00b894;
+  --c-paste: #f2a600;
+  --c-external: #ee7fac;
+  --c-time: #257de0;
+  --gridline: #e7e7e7;
+  --axis: #c2c2c2;
+  --track: rgba(11, 11, 11, 0.07);
+  --hover: rgba(11, 11, 11, 0.05);
+  --border: var(--vscode-panel-border, rgba(11, 11, 11, 0.1));
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--vscode-editor-background);
+  color: var(--vscode-foreground);
+  font-family: var(--vscode-font-family, system-ui, -apple-system, 'Segoe UI', sans-serif);
+  font-size: var(--vscode-font-size, 13px);
+}
+.viz-root {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 20px 24px 40px;
+  color: var(--text);
+}
+h1 {
+  font-size: 20px;
+  font-weight: 600;
+  margin: 0 0 2px;
+}
+h2 {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0 0 10px;
+}
+h2.inline {
+  display: inline;
+  margin: 0;
+}
+.muted {
+  color: var(--text-2);
+  margin: 0;
+}
+.small {
+  font-size: 12px;
+  margin: -6px 0 10px;
+}
+
+/* Header + filters, one row */
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+.controls {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+button {
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+.seg button + button {
+  border-left: 1px solid var(--border);
+}
+.seg button:hover,
+button.ghost:hover {
+  background: var(--hover);
+}
+.seg button[aria-pressed='true'] {
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+  font-weight: 600;
+}
+button.ghost {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+button.link {
+  padding: 0;
+  color: var(--vscode-textLink-foreground);
+  text-decoration: underline;
+}
+button:focus-visible,
+.hit:focus-visible {
+  outline: 2px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
+}
+.banner {
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--vscode-focusBorder);
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+}
+
+/* Stat tiles */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.tile,
+.card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.tile {
+  padding: 12px 14px;
+}
+.tile-label {
+  color: var(--text-2);
+  font-size: 12px;
+}
+.tile-value {
+  font-size: 26px;
+  font-weight: 600;
+  margin: 4px 0 2px;
+  line-height: 1.15;
+}
+.tile-value .unit {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-2);
+}
+.tile-sub {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.card {
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  min-width: 0;
+}
+.grid2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.grid2 > .card {
+  margin-bottom: 0;
+}
+
+/* Legend */
+.legend {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0 0 8px;
+  padding: 0;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sw {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  margin-right: 6px;
+  vertical-align: -1px;
+  flex: none;
+}
+.legend .sw {
+  margin-right: 0;
+}
+.sw.blank {
+  background: transparent;
+}
+
+/* Series fills (SVG) and swatches (HTML) */
+.s-manual { fill: var(--c-manual); }
+.s-ai { fill: var(--c-ai); }
+.s-agent { fill: var(--c-agent); }
+.s-paste { fill: var(--c-paste); }
+.s-external { fill: var(--c-external); }
+.s-time { fill: var(--c-time); }
+.sw.s-manual { background: var(--c-manual); }
+.sw.s-ai { background: var(--c-ai); }
+.sw.s-agent { background: var(--c-agent); }
+.sw.s-paste { background: var(--c-paste); }
+.sw.s-external { background: var(--c-external); }
+.sw.s-time { background: var(--c-time); }
+
+/* Charts */
+.chart svg {
+  display: block;
+  overflow: visible;
+}
+.gridline {
+  stroke: var(--gridline);
+  stroke-width: 1;
+}
+.axis {
+  stroke: var(--axis);
+  stroke-width: 1;
+}
+.tick {
+  fill: var(--text-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.hit {
+  fill: transparent;
+  cursor: default;
+}
+.hit.on {
+  fill: var(--hover);
+}
+svg.share {
+  display: block;
+  width: 100%;
+  height: 18px;
+  border-radius: 4px;
+  margin: 4px 0 12px;
+}
+
+/* Tables */
+.tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.tbl th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--text-2);
+  border-bottom: 1px solid var(--border);
+  padding: 4px 6px;
+  white-space: nowrap;
+}
+.tbl td {
+  padding: 5px 6px;
+  border-bottom: 1px solid var(--border);
+}
+.tbl tr:last-child td {
+  border-bottom: 0;
+}
+.n {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.tbl th.n {
+  text-align: right;
+}
+.name {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.barcell {
+  width: 30%;
+  min-width: 60px;
+}
+svg.minibar {
+  display: block;
+  width: 100%;
+  height: 8px;
+}
+.minibar .track {
+  fill: var(--track);
+}
+.scroll {
+  overflow-x: auto;
+  margin-top: 10px;
+}
+
+/* Key/value grid */
+.kv {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 10px 16px;
+  margin: 0;
+}
+.kv dt {
+  color: var(--text-2);
+  font-size: 12px;
+}
+.kv dd {
+  margin: 2px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+details summary {
+  cursor: pointer;
+}
+.about ul {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  color: var(--text-2);
+  line-height: 1.55;
+}
+.about b {
+  color: var(--text);
+}
+
+/* Tooltip */
+.tooltip {
+  position: fixed;
+  z-index: 10;
+  pointer-events: none;
+  background: var(--vscode-editorHoverWidget-background, var(--surface));
+  color: var(--vscode-editorHoverWidget-foreground, var(--text));
+  border: 1px solid var(--vscode-editorHoverWidget-border, var(--border));
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 12px;
+  min-width: 170px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+.tooltip[hidden] {
+  display: none;
+}
+.tt-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.tt-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  line-height: 1.6;
+}
+.tt-row b {
+  margin-left: auto;
+  padding-left: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.tt-row.total {
+  border-top: 1px solid var(--border);
+  margin-top: 3px;
+  padding-top: 2px;
+}
+
+/* Windows high-contrast mode: series colors carry meaning, so keep them on bars and swatches alike. */
+@media (forced-colors: active) {
+  .sw,
+  .s-manual, .s-ai, .s-agent, .s-paste, .s-external, .s-time { forced-color-adjust: none; }
+}

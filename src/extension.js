@@ -3,7 +3,7 @@ const vscode = require('vscode');
 const fs = require('fs');
 const { Store, dayKey } = require('./storage');
 const { ActivityTracker } = require('./tracker');
-const { DashboardPanel } = require('./dashboard');
+const { DashboardPanel } = require('./dashboardPanel');
 const { toCsv, formatDuration } = require('./format');
 const log = require('./log');
 
@@ -144,6 +144,7 @@ function updateStatus(item, store, tracker) {
   md.appendMarkdown('**Coding activity today**\n\n');
   md.appendMarkdown('| | |\n|:--|--:|\n');
   md.appendMarkdown(`| Active coding time | ${formatDuration(d.activeMs || 0)} |\n`);
+  if (d.agentMs) md.appendMarkdown(`| AI agent time | ${formatDuration(d.agentMs)} |\n`);
   md.appendMarkdown(`| Lines typed by hand | ${hand} |\n`);
   md.appendMarkdown(`| Lines from AI | ${ai} |\n`);
   md.appendMarkdown(`| Lines pasted | ${paste} |\n`);

@@ -13,6 +13,7 @@ const {
   majoritySource,
 } = require('./classifier');
 const { bump, setMax, dayKey } = require('./storage');
+const { gitPathKind, reflogChangesFiles } = require('./git');
 const log = require('./log');
 
 const TRACKED_SCHEMES = new Set(['file', 'untitled', 'vscode-remote', 'vscode-notebook-cell', 'vscode-vfs']);
@@ -25,6 +26,7 @@ const FLUSH_MS = 30_000;
 const MIN_LINE_CHARS = 3; // a line counts once 3+ non-space characters were added to it
 const EXTERNAL_DEBOUNCE_MS = 1500;
 const LOCK_RETRY_MS = 500; // another window holds the save lock: retry after 0.5-1 s
+const GIT_WINDOW_MS = 3000; // disk changes from this long before a git signal on are git's
 const OWN_WRITE_IGNORE_MS = 10_000; // watcher events can arrive a few seconds after we write
 const EXTERNAL_BULK_LIMIT = 25; // more files than this at once = git checkout / install: skip
 const EXTERNAL_QUEUE_MAX = 500;
@@ -41,6 +43,21 @@ const EXT_LANG = {
   '.sh': 'shellscript', '.ps1': 'powershell', '.sql': 'sql', '.vue': 'vue', '.svelte': 'svelte',
   '.xml': 'xml', '.lua': 'lua', '.r': 'r', '.scala': 'scala',
 };
+
+/** The last line of a file, reading only its end (reflogs grow without limit). */
+async function readLastLine(file) {
+  const fh = await fs.promises.open(file, 'r');
+  try {
+    const { size } = await fh.stat();
+    const len = Math.min(size, 4096);
+    const buf = Buffer.alloc(len);
+    await fh.read(buf, 0, len, size - len);
+    const lines = buf.toString('utf8').trimEnd().split('\n');
+    return lines[lines.length - 1] || '';
+  } finally {
+    await fh.close();
+  }
+}
 
 class ActivityTracker {
   /**
@@ -68,7 +85,10 @@ class ActivityTracker {
     this.aiAcceptAt = 0;
     this.savingSince = new Map(); // uri -> time onWillSave fired
     this.debugStarts = new Map();
-    this.externalQueue = new Map();
+    this.externalQueue = new Map(); // fsPath -> {kind, at} of files changed on disk that aren't open
+    this.externalFirstAt = 0; // time of the first change in the current batch
+    this.lastGitAt = 0; // last time git changed the working tree (checkout, pull, reset, ...)
+    this.agentAnchor = 0; // last AI agent edit, for agent time
     this.editChains = new Map(); // uri -> promise of edits waiting for a clipboard read, to record them in order
     this.reloadQueue = new Map(); // uri -> lines/chars of open documents reloaded from disk, awaiting the bulk check
     this.ignoredWrites = new Map(); // fsPath -> time until which watcher events for it are ignored (our own exports)
@@ -217,21 +237,25 @@ class ActivityTracker {
     this.onChange('tick');
   }
 
-  creditTime(delta, now) {
-    if (delta <= 0) return;
-    // Split at hour (and so midnight) boundaries: 23:50-00:10 is 10 minutes on each day.
-    for (let t = now - delta; t < now; ) {
+  /** Call fn(day, hour, ms) for each clock hour between start and end: 23:50-00:10 is 10 minutes on each day. */
+  forEachHour(start, end, fn) {
+    for (let t = start; t < end; ) {
       const d = new Date(t);
       const next = new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours() + 1).getTime();
-      const end = Math.min(next, now);
-      const part = end - t;
-      const day = this.day(t);
+      const stop = Math.min(next, end);
+      fn(this.day(t), String(d.getHours()), stop - t);
+      t = stop;
+    }
+  }
+
+  creditTime(delta, now) {
+    if (delta <= 0) return;
+    this.forEachHour(now - delta, now, (day, hour, part) => {
       bump(day, ['activeMs'], part);
-      bump(day, ['hours', String(d.getHours())], part);
+      bump(day, ['hours', hour], part);
       if (this.ctxLang) bump(day, ['languages', this.ctxLang, 'ms'], part);
       if (this.ctxProject) bump(day, ['projects', this.ctxProject, 'ms'], part);
-      t = end;
-    }
+    });
     const day = this.day(now);
     this.sessionMs += delta;
     setMax(day, 'longestSessionMs', this.sessionMs);
@@ -239,6 +263,30 @@ class ActivityTracker {
       this.deepCounted = true;
       bump(day, ['deepWorkSessions'], 1);
     }
+  }
+
+  /** True while you count as coding: the window is focused and your last activity is within the idle timeout. */
+  userActive(now) {
+    return !!this.anchor && vscode.window.state.focused && now - this.lastSeen <= this.idleMs();
+  }
+
+  /**
+   * Register an AI agent edit at time `t`. Time between two agent edits counts as agent time when it
+   * is shorter than the idle timeout (the same rule as your own time) and you weren't coding then:
+   * agent time never overlaps your active time, so the two can be added up.
+   */
+  agentActivity(t) {
+    if (this.paused) return;
+    const prev = this.agentAnchor;
+    if (t <= prev) return; // already covered (disk changes are recorded a moment late)
+    this.agentAnchor = t;
+    if (!prev || t - prev > this.idleMs() || this.userActive(t)) return;
+    const start = Math.max(prev, this.lastSeen); // your time ends at your last activity
+    if (t <= start) return;
+    this.forEachHour(start, t, (day, hour, part) => {
+      bump(day, ['agentMs'], part);
+      bump(day, ['agentHours', hour], part);
+    });
   }
 
   onWindowState(state) {
@@ -383,6 +431,8 @@ class ActivityTracker {
         for (const c of ev.changes) this.accRemove(meta.key, c.line, c.removed);
       }
     }
+    const fromAgent = source === 'agent' || (source === 'delete' && !(ev.isActiveEditor && ev.windowFocused));
+    if (fromAgent) this.agentActivity(meta.now);
     if (ev.isActiveEditor && ev.windowFocused) this.touch(meta.now);
     else this.onChange('tick');
   }
@@ -501,17 +551,52 @@ class ActivityTracker {
   }
 
   queueExternal(uri, kind) {
-    if (this.paused || uri.scheme !== 'file' || this.isExcludedPath(uri)) return;
+    if (this.paused || uri.scheme !== 'file') return;
+    const git = gitPathKind(uri.fsPath);
+    if (git) {
+      this.onGitFile(uri.fsPath, git);
+      return;
+    }
+    if (this.isExcludedPath(uri)) return;
     if ((this.ignoredWrites.get(uri.fsPath) || 0) > Date.now()) return; // our own export
     const key = uri.toString();
     if (vscode.workspace.textDocuments.some((d) => d.uri.toString() === key)) return; // editor events cover it
-    if (this.externalQueue.size >= EXTERNAL_QUEUE_MAX) this.externalOverflow = true;
+    const now = Date.now();
+    this.noteExternal(now);
     if (!this.externalOverflow) {
       const prev = this.externalQueue.get(uri.fsPath);
-      this.externalQueue.set(uri.fsPath, prev === 'create' ? 'create' : kind);
+      this.externalQueue.set(uri.fsPath, { kind: prev && prev.kind === 'create' ? 'create' : kind, at: now });
     }
+    this.scheduleExternal();
+  }
+
+  /** Start or extend the current batch of disk changes. */
+  noteExternal(now) {
+    if (!this.externalQueue.size && !this.reloadQueue.size) this.externalFirstAt = now;
+    if (this.externalQueue.size + this.reloadQueue.size >= EXTERNAL_QUEUE_MAX) this.externalOverflow = true;
+  }
+
+  scheduleExternal() {
     clearTimeout(this.externalTimer);
-    this.externalTimer = setTimeout(() => this.processExternal(), EXTERNAL_DEBOUNCE_MS);
+    this.externalTimer = setTimeout(() => this.safe(() => this.processExternal()), EXTERNAL_DEBOUNCE_MS);
+  }
+
+  /** A file in a .git folder changed. Remember when git last rewrote working files. */
+  onGitFile(fsPath, kind) {
+    const at = Date.now();
+    const mark = () => {
+      this.lastGitAt = Math.max(this.lastGitAt, at);
+      // Give a pending batch the full debounce again, so git's last files land in it before it's judged.
+      if (this.externalQueue.size || this.reloadQueue.size) this.scheduleExternal();
+    };
+    if (kind === 'signal') mark();
+    else if (kind === 'reflog') {
+      if (this.externalQueue.size || this.reloadQueue.size) this.scheduleExternal(); // hold the batch while we read
+      readLastLine(fsPath).then(
+        (line) => reflogChangesFiles(line) && mark(),
+        () => mark() // unreadable: assume git, so git's changes are never counted as an agent's
+      );
+    }
   }
 
   /**
@@ -529,49 +614,65 @@ class ActivityTracker {
       removedChars += nonWsLength(c.removed || '');
       insertedChars += nonWsLength(c.text);
     }
+    const now = Date.now();
+    this.noteExternal(now);
     const prev = this.reloadQueue.get(key);
     const entry = prev || { added: 0, chars: 0, lang: doc.languageId, project: this.projectFor(doc.uri) };
     entry.added += added;
     entry.chars += insertedChars - removedChars;
-    if (this.externalQueue.size + this.reloadQueue.size >= EXTERNAL_QUEUE_MAX) this.externalOverflow = true;
+    entry.at = now;
     if (!this.externalOverflow) this.reloadQueue.set(key, entry);
-    clearTimeout(this.externalTimer);
-    this.externalTimer = setTimeout(() => this.processExternal(), EXTERNAL_DEBOUNCE_MS);
+    this.scheduleExternal();
   }
 
+  /**
+   * Judge a batch of disk changes once they have settled:
+   * - git touched the working tree around then (checkout, pull, reset, stash...): not new code, skip it;
+   * - more than EXTERNAL_BULK_LIMIT files at once (install, build, clone): skip it;
+   * - otherwise an AI agent or another tool wrote them: AI agent lines, and agent time.
+   */
   processExternal() {
     const batch = [...this.externalQueue];
     const reloads = [...this.reloadQueue.values()];
     const overflow = this.externalOverflow;
+    const fromGit = this.lastGitAt >= this.externalFirstAt - GIT_WINDOW_MS;
     this.externalQueue.clear();
     this.reloadQueue.clear();
     this.externalOverflow = false;
     if (overflow || batch.length + reloads.length > EXTERNAL_BULK_LIMIT) {
-      // Many files at once: a git checkout, install, or build. Not someone writing code.
       for (const [p] of batch) this.baselines.delete(p);
       return;
     }
-    if (!this.paused) {
-      const now = Date.now();
-      for (const r of reloads) {
-        if (!r.added) continue;
-        const chars = Math.max(0, r.chars);
-        const day = this.day(now);
-        bump(day, ['chars', 'external'], chars);
-        bump(day, ['languages', r.lang, 'chars', 'external'], chars);
-        bump(day, ['inserts', 'external'], 1);
-        this.creditLines('external', r.added, { now, lang: r.lang, project: r.project });
-      }
-      if (reloads.length) this.onChange('tick');
+    if (fromGit) {
+      // Keep closed files' baselines current, so the next agent change to them is measured from git's version.
+      for (const [p, e] of batch) this.processExternalFile(p, e.kind, false).catch(() => {});
+      return;
     }
-    for (const [p, kind] of batch) {
-      this.processExternalFile(p, kind).catch((err) => {
+    if (this.paused) return;
+    const times = [...batch.map(([, e]) => e.at), ...reloads.map((r) => r.at)].sort((a, b) => a - b);
+    for (const t of times) this.agentActivity(t);
+    for (const r of reloads) {
+      if (!r.added) continue;
+      this.creditDiskLines(r.added, Math.max(0, r.chars), { now: r.at, lang: r.lang, project: r.project });
+    }
+    if (reloads.length) this.onChange('tick');
+    for (const [p, e] of batch) {
+      this.processExternalFile(p, e.kind, true, e.at).catch((err) => {
         if (err.code !== 'ENOENT') log.warn(`Could not read changed file ${p}: ${err.message}`); // deleted meanwhile is normal
       });
     }
   }
 
-  async processExternalFile(fsPath, kind) {
+  /** Lines an agent or tool wrote straight to disk. */
+  creditDiskLines(added, chars, meta) {
+    const day = this.day(meta.now);
+    bump(day, ['chars', 'agent'], chars);
+    bump(day, ['languages', meta.lang, 'chars', 'agent'], chars);
+    bump(day, ['inserts', 'agent'], 1);
+    this.creditLines('agent', added, meta);
+  }
+
+  async processExternalFile(fsPath, kind, count = true, at = Date.now()) {
     const stat = await fs.promises.stat(fsPath);
     if (!stat.isFile() || stat.size > EXTERNAL_MAX_BYTES) return;
     const buf = await fs.promises.readFile(fsPath);
@@ -591,19 +692,13 @@ class ActivityTracker {
     } else {
       return; // first time we see this file: remember it, count from the next change
     }
-    if (!added || this.paused) return;
-    const now = Date.now();
+    if (!count || !added || this.paused) return;
     const ext = path.extname(fsPath).toLowerCase();
-    const meta = {
-      now,
+    this.creditDiskLines(added, chars, {
+      now: at,
       lang: EXT_LANG[ext] || (ext ? ext.slice(1) : 'plaintext'),
       project: this.projectFor(vscode.Uri.file(fsPath)),
-    };
-    const day = this.day(now);
-    bump(day, ['chars', 'external'], chars);
-    bump(day, ['languages', meta.lang, 'chars', 'external'], chars);
-    bump(day, ['inserts', 'external'], 1);
-    this.creditLines('external', added, meta);
+    });
     this.onChange('tick');
   }
 

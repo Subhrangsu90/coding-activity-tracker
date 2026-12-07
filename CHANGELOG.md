@@ -3,13 +3,22 @@
 All notable changes to Coding Activity Tracker are listed here, newest first.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-07
+
+### Added
+
+- **AI agent time**: how long AI agents worked while you were away from VS Code or idle, such as an agent that keeps coding while you browse. It has its own tile, is stacked with your own time in the per-day and time-of-day charts, and appears in the daily table, the status bar tooltip and the CSV export (`ai_agent_minutes`, the last column). It never overlaps your active time, and your streak and sessions still count only your own time.
+- **Git detection**: the extension watches each repository's `.git` folder, so files changed by git (checkout, switch, pull, merge, rebase, reset, cherry-pick, stash) are never counted as anyone's new code. A commit doesn't count as git changing files, so an agent that commits its work still gets credit for it.
+
+### Changed
+
+- Files that AI agents and tools write straight to disk (Claude Code, Codex CLI and others) now count as **AI agents & tools** lines and toward AI share, whether the file is open in the editor or not. They used to be shown separately as "Changed on disk", which the dashboard now shows only for older data.
 
 ### Fixed
 
 #### Line counting
 
-- Switching branches or pulling no longer counts the changes in your open files as AI code. When VS Code reloads an open file from disk, its new lines count as changed on disk. A checkout that touches more than 25 files is still skipped, whether the files are open or not.
+- Switching branches or pulling no longer counts the changes in your open files as AI code.
 - An exported CSV or JSON file saved inside your workspace is no longer counted as lines changed on disk.
 - A line you type and then delete no longer counts as a written line.
 - Typing right after a paste is now recorded after the paste, so lines go to the right source and no time is counted twice.

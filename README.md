@@ -7,7 +7,8 @@ Everything stays on your computer. No source code is stored, nothing is uploaded
 ## Features
 
 - **Active coding time**: counted only while you're actually working in the editor. Idle time and time away from the window don't count.
-- **Where your code comes from**: new lines split into typed by hand, pasted, AI completions and chat, AI agents, and files changed on disk.
+- **AI agent time**: how long AI agents worked while you were away or idle, shown next to your own time, never mixed into it.
+- **Where your code comes from**: new lines split into typed by hand, pasted, AI completions and chat, and AI agents and tools.
 - **AI share**: the percentage of new lines written by AI, today and over time.
 - **Dashboard**: daily charts, time of day, languages, projects, and a daily table, for today, 7, 30 or 90 days, or all time.
 - **Status bar**: today's coding time and AI share, always visible.
@@ -37,10 +38,17 @@ Click the time in the status bar (bottom right) to open the dashboard, or run th
 | Typed by hand | You type: single keystrokes, Enter with auto-indent, auto-closed brackets, short IntelliSense completions. |
 | Pasted | Inserted text matches your clipboard. |
 | AI completions & chat | You accept an inline suggestion with Tab or `Ctrl+→` (`Cmd+→` on Mac), or a block of code appears at once in the file you're editing and didn't come from the clipboard. |
-| AI agents | A file changes while you're working in another file or window, as when Copilot agent mode, Claude Code or similar tools edit files. |
-| Changed on disk | Lines are added to workspace files that aren't open in the editor, for example by a command-line tool. |
+| AI agents & tools | A file changes while you're working in another file or window (Copilot agent mode and similar), or a file is written straight to disk, open in the editor or not (Claude Code, Codex CLI and other tools). |
 
-A line counts once it gains at least 3 non-space characters, and it goes to whichever source wrote most of it. Reformatting, format-on-save, renames, and undo/redo don't count as new code. Changes to more than 25 files at once, such as a git checkout or a package install, are skipped.
+A line counts once it gains at least 3 non-space characters, and it goes to whichever source wrote most of it. Reformatting, format-on-save, renames, and undo/redo don't count as new code.
+
+**Git is not counted.** Files that git changes (checkout, switch, pull, merge, rebase, reset, cherry-pick, stash) are skipped: the extension watches the repository's `.git` folder to tell git apart from AI agents. A commit doesn't count as git changing files, so an agent that commits its work still gets credit for it. Changes to more than 25 files at once, such as a package install or a build, are skipped too. Scripts you run yourself that write code, such as code generators, count as tools; add their output folders to `codingActivity.excludedFolders` to leave them out.
+
+## Your time and AI agent time
+
+- **Active coding time** is your time: it counts while VS Code is focused and you're typing, moving the cursor, scrolling or using the terminal, and stops after the idle timeout.
+- **AI agent time** is the time between AI agent edits while you're away from VS Code or idle, using the same idle timeout. If an agent keeps editing while you're browsing, that time shows here.
+- The two never overlap, so the dashboard stacks them per day and per hour. Your streak, sessions and focus sessions count only your own time.
 
 ## Settings
 
@@ -48,7 +56,7 @@ A line counts once it gains at least 3 non-space characters, and it goes to whic
 | --- | --- | --- |
 | `codingActivity.idleTimeoutMinutes` | `3` | Minutes without activity after which time stops counting. |
 | `codingActivity.detectInlineSuggestionAccept` | `true` | Detect inline AI suggestions accepted with Tab or `Ctrl+→` (`Cmd+→` on Mac). Turn off if it conflicts with another extension's Tab key. |
-| `codingActivity.trackExternalChanges` | `true` | Count lines added to files that change on disk while not open. |
+| `codingActivity.trackExternalChanges` | `true` | Count files that AI agents and tools write straight to disk as AI agent lines and agent time. Git's changes are never counted. |
 | `codingActivity.excludedFolders` | `node_modules`, `.git`, `dist`, … | Folders ignored when watching for on-disk changes. |
 | `codingActivity.showStatusBar` | `true` | Show today's time and AI share in the status bar. |
 

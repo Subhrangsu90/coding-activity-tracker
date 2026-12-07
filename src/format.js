@@ -31,6 +31,8 @@ const CSV_COLUMNS = [
   ['debug_sessions', (k, d) => d.debugSessions || 0],
   ['debug_minutes', (k, d) => min(d.debugMs)],
   ['terminals_opened', (k, d) => d.terminalsOpened || 0],
+  // New columns go last, so spreadsheets built on earlier exports keep working.
+  ['ai_agent_minutes', (k, d) => min(d.agentMs)],
 ];
 
 function min(ms) {

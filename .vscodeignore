@@ -3,9 +3,13 @@
 test/**
 scripts/**
 node_modules/**
+dist/**
 PUBLISHING.md
 CONTRIBUTING.md
 .gitignore
+.gitattributes
+.editorconfig
+.markdownlint.json
 **/*.vsix
 **/*.log
 **/*.tmp

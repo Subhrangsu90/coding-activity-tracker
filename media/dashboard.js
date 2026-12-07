@@ -7,9 +7,15 @@
   const SOURCES = [
     { key: 'manual', label: 'Typed by hand' },
     { key: 'ai', label: 'AI completions & chat' },
-    { key: 'agent', label: 'AI agents & background edits' },
+    { key: 'agent', label: 'AI agents & tools' },
     { key: 'paste', label: 'Pasted' },
-    { key: 'external', label: 'Changed on disk' },
+    // Older versions counted files written on disk separately; that's now AI agents & tools. Shown only where old data has it.
+    { key: 'external', label: 'Changed on disk (older data)' },
+  ];
+  /** Time series: your active time and AI agent time, which never overlap, so they stack. */
+  const TIME_SERIES = [
+    { key: 'time', label: 'You' },
+    { key: 'agent', label: 'AI agents' },
   ];
   const RANGES = [
     ['1', 'Today'],
@@ -29,6 +35,8 @@
   let payload = null;
   /** @type {Map<string, string>} */
   const tips = new Map();
+  /** SOURCES with data in the current range (set by render). */
+  let sources = SOURCES;
 
   // ------------------------------------------------------------- utilities
 
@@ -169,6 +177,9 @@
     const agg = keys.reduce((a, k) => (days[k] ? addInto(a, days[k]) : a), {});
     const chartKeys = keys.length >= 7 ? keys : dayRange('7', days, payload.today);
     const hasAny = Object.keys(days).length > 0;
+    const hasExternal = chartKeys.concat(keys).some((k) => L(days[k], 'external') > 0);
+    sources = SOURCES.filter((s) => s.key !== 'external' || hasExternal);
+    const dayMs = (/** @type {string} */ k, /** @type {string} */ s) => ((days[k] || {})[s === 'agent' ? 'agentMs' : 'activeMs'] || 0) / 60000;
 
     app.innerHTML = `
       <header class="top">
@@ -189,7 +200,7 @@
       ${tiles(agg, days, keys)}
       <section class="card">
         <h2>New lines per day, by source</h2>
-        ${legend(SOURCES)}
+        ${legend(sources)}
         <div class="chart" id="c-lines"></div>
       </section>
       <div class="grid2">
@@ -199,13 +210,15 @@
           ${sourceBreakdown(agg)}
         </section>
         <section class="card">
-          <h2>Active coding time per day</h2>
+          <h2>Coding time per day</h2>
+          ${legend(TIME_SERIES)}
           <div class="chart" id="c-time"></div>
         </section>
       </div>
       <section class="card">
-        <h2>Time of day you code</h2>
-        <p class="muted small">Active time by hour, ${esc(rangeLabel(keys).toLowerCase())}</p>
+        <h2>Time of day</h2>
+        <p class="muted small">Your active time and AI agent time by hour, ${esc(rangeLabel(keys).toLowerCase())}</p>
+        ${legend(TIME_SERIES)}
         <div class="chart" id="c-hours"></div>
       </section>
       <div class="grid2">
@@ -229,27 +242,28 @@
       id: 'lines',
       aria: 'Stacked columns: new lines per day by source',
       cats: chartKeys.map((k) => ({ label: shortDate(k), title: longDate(k) })),
-      series: SOURCES,
+      series: sources,
       value: (i, s) => L(days[chartKeys[i]], s),
       unit: 'count',
       height: 240,
     });
     columnChart(/** @type {HTMLElement} */ (document.getElementById('c-time')), {
       id: 'time',
-      aria: 'Columns: active coding minutes per day',
+      aria: 'Stacked columns: your active minutes and AI agent minutes per day',
       cats: chartKeys.map((k) => ({ label: shortDate(k), title: longDate(k) })),
-      series: [{ key: 'time', label: 'Active time' }],
-      value: (i) => ((days[chartKeys[i]] || {}).activeMs || 0) / 60000,
+      series: TIME_SERIES,
+      value: (i, s) => dayMs(chartKeys[i], s),
       unit: 'minutes',
       height: 200,
     });
     const hours = agg.hours || {};
+    const agentHours = agg.agentHours || {};
     columnChart(/** @type {HTMLElement} */ (document.getElementById('c-hours')), {
       id: 'hours',
-      aria: 'Columns: active coding minutes by hour of day',
+      aria: 'Stacked columns: your active minutes and AI agent minutes by hour of day',
       cats: Array.from({ length: 24 }, (_, h) => ({ label: hourLabel(h), title: `${hourLabel(h)} – ${hourLabel((h + 1) % 24)}` })),
-      series: [{ key: 'time', label: 'Active time' }],
-      value: (i) => (hours[String(i)] || 0) / 60000,
+      series: TIME_SERIES,
+      value: (i, s) => ((s === 'agent' ? agentHours : hours)[String(i)] || 0) / 60000,
       unit: 'minutes',
       height: 180,
       labelEvery: 3,
@@ -285,6 +299,7 @@
       `<div class="tile"><div class="tile-label">${label}</div><div class="tile-value">${value}</div><div class="tile-sub">${sub}</div></div>`;
     return `<section class="tiles">
       ${t('Active coding time', dur(agg.activeMs), `${num(agg.sessions)} sessions · window open ${dur(agg.focusedMs)}`)}
+      ${t('AI agent time', dur(agg.agentMs), `agents working while you weren't · ${num(ins.agent)} agent edits`)}
       ${t('Lines typed by hand', num(hand), `${num(C.manual)} characters · ${num(agg.keystrokes)} keystroke edits`)}
       ${t('Lines from AI', num(ai), `${num(L(agg, 'ai'))} completions/chat · ${num(L(agg, 'agent'))} agent`)}
       ${t('AI share of new lines', pct(ai, total), `of ${num(total)} lines added in the editor`)}
@@ -300,7 +315,7 @@
   }
 
   function sourceBreakdown(/** @type {any} */ agg) {
-    const total = SOURCES.reduce((s, x) => s + L(agg, x.key), 0);
+    const total = sources.reduce((s, x) => s + L(agg, x.key), 0);
     const C = agg.chars || {};
     const ins = agg.inserts || {};
     let bar = '';
@@ -308,7 +323,7 @@
       const W = 1000;
       const H = 18;
       let x = 0;
-      const parts = SOURCES.filter((s) => L(agg, s.key) > 0);
+      const parts = sources.filter((s) => L(agg, s.key) > 0);
       parts.forEach((s, i) => {
         const v = L(agg, s.key);
         const w = (v / total) * W;
@@ -323,7 +338,7 @@
     } else {
       bar = `<p class="muted">No lines yet in this range.</p>`;
     }
-    const rows = SOURCES.map(
+    const rows = sources.map(
       (s) => `<tr><td><span class="sw s-${s.key}"></span>${esc(s.label)}</td>
         <td class="n">${num(L(agg, s.key))}</td><td class="n">${pct(L(agg, s.key), total)}</td>
         <td class="n">${num(C[s.key])}</td><td class="n">${s.key === 'manual' ? num(agg.keystrokes) : num(ins[s.key])}</td></tr>`
@@ -385,14 +400,14 @@
       .filter((k) => days[k])
       .map((k) => {
         const d = days[k];
-        return `<tr><td>${esc(longDate(k))}</td><td class="n">${dur(d.activeMs)}</td>
-          ${SOURCES.map((s) => `<td class="n">${num(L(d, s.key))}</td>`).join('')}
+        return `<tr><td>${esc(longDate(k))}</td><td class="n">${dur(d.activeMs)}</td><td class="n">${dur(d.agentMs)}</td>
+          ${sources.map((s) => `<td class="n">${num(L(d, s.key))}</td>`).join('')}
           <td class="n">${pct(aiLines(d), editorLines(d))}</td><td class="n">${num(d.keystrokes)}</td></tr>`;
       })
       .join('');
     if (!rows) return `<p class="muted">No data in this range.</p>`;
-    return `<div class="scroll"><table class="tbl"><thead><tr><th>Date</th><th class="n">Active</th>
-      ${SOURCES.map((s) => `<th class="n">${esc(s.label)}</th>`).join('')}
+    return `<div class="scroll"><table class="tbl"><thead><tr><th>Date</th><th class="n">Active</th><th class="n">Agent time</th>
+      ${sources.map((s) => `<th class="n">${esc(s.label)}</th>`).join('')}
       <th class="n">AI share</th><th class="n">Keystroke edits</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   }
 
@@ -405,8 +420,9 @@
           <li><b>Typed by hand</b>: single keystrokes, Enter with auto-indent, auto-closed brackets and short IntelliSense word completions.</li>
           <li><b>Pasted</b>: inserted text that matches what's on the clipboard.</li>
           <li><b>AI completions &amp; chat</b>: an inline suggestion accepted with Tab, or a block of code inserted at once into the file you're editing that didn't come from the clipboard (Copilot, chat "apply", and similar).</li>
-          <li><b>AI agents &amp; background edits</b>: changes to a file while you're in another file or another window, which is how agents such as Copilot agent mode or Claude Code edit files.</li>
-          <li><b>Changed on disk</b>: lines added to workspace files that weren't open in the editor (for example by a CLI tool). Changes to more than 25 files at once (git checkout, installs) are skipped.</li>
+          <li><b>AI agents &amp; tools</b>: changes to a file while you're in another file or another window (Copilot agent mode and similar), and files written straight to disk (Claude Code, Codex CLI and other tools), open in the editor or not.</li>
+          <li><b>Git is not counted</b>: files git changes (checkout, pull, merge, rebase, reset, stash) are skipped, and so are changes to more than 25 files at once (installs, builds). A commit doesn't hide an agent's work.</li>
+          <li><b>AI agent time</b>: time between AI agent edits, while you're away from VS Code or idle, using the same idle timeout as your own time. It never overlaps your active time.</li>
           <li>A line counts when 3 or more non-space characters are added to it, and goes to whichever source wrote most of it. Reformatting, renames and undo are not counted as new lines.</li>
           <li>These are estimates from editor events: VS Code doesn't report where an edit came from. Snippets and large code actions may show as AI.</li>
         </ul>

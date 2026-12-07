@@ -2,7 +2,7 @@
 	"name": "coding-activity-ai-tracker",
 	"displayName": "Coding Activity Tracker",
 	"description": "Tracks your coding time and how much code you type by hand, paste, or get from AI. All data stays on your machine.",
-	"version": "0.1.1",
+	"version": "0.2.0",
 	"private": true,
 	"publisher": "subhrangsubera",
 	"author": {
@@ -58,7 +58,8 @@
 	"scripts": {
 		"test": "node --test test/*.test.js",
 		"vscode:prepublish": "npm test",
-		"package": "vsce package",
+		"prepackage": "node -e \"require('fs').mkdirSync('dist', { recursive: true })\"",
+		"package": "vsce package --out dist",
 		"check-release": "node scripts/check-release.js",
 		"icon": "node scripts/make-icon.js",
 		"release": "node scripts/check-release.js && vsce publish"
@@ -148,7 +149,7 @@
 				"codingActivity.trackExternalChanges": {
 					"type": "boolean",
 					"default": true,
-					"description": "Count lines added to workspace files that change on disk while they are not open in the editor (for example by a CLI AI agent). These are shown separately as 'Changed on disk'."
+					"description": "Count lines that AI agents and other tools write straight to disk (for example Claude Code or Codex CLI) as AI agent lines, with AI agent time. Changes made by git (checkout, pull, merge, rebase, reset, stash) and changes to more than 25 files at once are not counted."
 				},
 				"codingActivity.excludedFolders": {
 					"type": "array",

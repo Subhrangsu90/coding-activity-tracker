@@ -128,6 +128,30 @@ test('store: a lock left by a crashed window is cleared', () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('store: a save that must not wait fails at once when another window holds the lock', () => {
+  const dir = tmpStore();
+  const s = new Store(dir, { lockWaitMs: 5000 });
+  fs.writeFileSync(s.lockFile, 'other');
+  bump(s.day('2026-12-07'), ['saves'], 1);
+  const t0 = Date.now();
+  assert.throws(() => s.flush({ wait: false }), (err) => err.code === 'ELOCKED');
+  assert.ok(Date.now() - t0 < 500, 'did not block');
+  assert.strictEqual(s.pending['2026-12-07'].saves, 1, 'kept for the retry');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('store: a window with nothing to save picks up totals saved by other windows', () => {
+  const dir = tmpStore();
+  const a = new Store(dir);
+  const b = new Store(dir);
+  b.flush(); // b has read the (empty) file once
+  bump(a.day('2026-12-07'), ['saves'], 3);
+  a.flush();
+  b.flush();
+  assert.strictEqual(b.dayTotals('2026-12-07').saves, 3);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('store: a window never deletes a lock another window took over', () => {
   const dir = tmpStore();
   const s = new Store(dir, { lockWaitMs: 50 });

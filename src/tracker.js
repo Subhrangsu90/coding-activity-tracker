@@ -24,6 +24,7 @@ const TICK_MS = 15_000;
 const FLUSH_MS = 30_000;
 const MIN_LINE_CHARS = 3; // a line counts once 3+ non-space characters were added to it
 const EXTERNAL_DEBOUNCE_MS = 1500;
+const LOCK_RETRY_MS = 500; // another window holds the save lock: retry after 0.5-1 s
 const OWN_WRITE_IGNORE_MS = 10_000; // watcher events can arrive a few seconds after we write
 const EXTERNAL_BULK_LIMIT = 25; // more files than this at once = git checkout / install: skip
 const EXTERNAL_QUEUE_MAX = 500;
@@ -68,6 +69,7 @@ class ActivityTracker {
     this.savingSince = new Map(); // uri -> time onWillSave fired
     this.debugStarts = new Map();
     this.externalQueue = new Map();
+    this.editChains = new Map(); // uri -> promise of edits waiting for a clipboard read, to record them in order
     this.reloadQueue = new Map(); // uri -> lines/chars of open documents reloaded from disk, awaiting the bulk check
     this.ignoredWrites = new Map(); // fsPath -> time until which watcher events for it are ignored (our own exports)
     this.externalOverflow = false;
@@ -185,6 +187,7 @@ class ActivityTracker {
   touch(now = Date.now(), ignoreFocus = false) {
     if (this.paused) return;
     if (!ignoreFocus && !vscode.window.state.focused) return;
+    now = Math.max(now, this.lastSeen); // an edit recorded late never moves the clock back
     const idle = this.idleMs();
     if (this.anchor && now - this.anchor <= idle) this.creditTime(now - this.anchor, now);
     if (!this.lastSeen || now - this.lastSeen > idle) {
@@ -216,11 +219,20 @@ class ActivityTracker {
 
   creditTime(delta, now) {
     if (delta <= 0) return;
+    // Split at hour (and so midnight) boundaries: 23:50-00:10 is 10 minutes on each day.
+    for (let t = now - delta; t < now; ) {
+      const d = new Date(t);
+      const next = new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours() + 1).getTime();
+      const end = Math.min(next, now);
+      const part = end - t;
+      const day = this.day(t);
+      bump(day, ['activeMs'], part);
+      bump(day, ['hours', String(d.getHours())], part);
+      if (this.ctxLang) bump(day, ['languages', this.ctxLang, 'ms'], part);
+      if (this.ctxProject) bump(day, ['projects', this.ctxProject, 'ms'], part);
+      t = end;
+    }
     const day = this.day(now);
-    bump(day, ['activeMs'], delta);
-    bump(day, ['hours', String(new Date(now).getHours())], delta);
-    if (this.ctxLang) bump(day, ['languages', this.ctxLang, 'ms'], delta);
-    if (this.ctxProject) bump(day, ['projects', this.ctxProject, 'ms'], delta);
     this.sessionMs += delta;
     setMax(day, 'longestSessionMs', this.sessionMs);
     if (!this.deepCounted && this.sessionMs >= DEEP_WORK_MS) {
@@ -330,17 +342,23 @@ class ActivityTracker {
 
     const needsClipboard =
       isActiveEditor && windowFocused && !aiAcceptPending && !ev.isUndoRedo && changes.some((c) => !isTypingLike(c.text));
-    if (!needsClipboard) {
+    const prev = this.editChains.get(key);
+    if (!needsClipboard && !prev) {
       this.recordEdit(ev, meta);
       return;
     }
-    vscode.env.clipboard.readText().then(
-      (t) => {
-        ev.clipboard = normalizeEol(t);
+    // Reading the clipboard is async. Edits to this document wait for it, so they are recorded in order.
+    const clip = needsClipboard ? vscode.env.clipboard.readText().then(normalizeEol, () => null) : null;
+    const done = (prev || Promise.resolve())
+      .then(() => clip)
+      .then((t) => {
+        if (needsClipboard) ev.clipboard = t;
         this.safe(() => this.recordEdit(ev, meta));
-      },
-      () => this.safe(() => this.recordEdit(ev, meta))
-    );
+      });
+    this.editChains.set(key, done);
+    done.then(() => {
+      if (this.editChains.get(key) === done) this.editChains.delete(key);
+    });
   }
 
   recordEdit(ev, meta) {
@@ -361,6 +379,8 @@ class ActivityTracker {
         if (source === 'manual') bump(day, ['keystrokes'], 1);
         else bump(day, ['inserts', source], 1);
         this.countLines(source, ev, meta);
+      } else if (ev.isActiveEditor) {
+        for (const c of ev.changes) this.accRemove(meta.key, c.line, c.removed);
       }
     }
     if (ev.isActiveEditor && ev.windowFocused) this.touch(meta.now);
@@ -385,6 +405,7 @@ class ActivityTracker {
     // Single change, or multi-cursor typing (count it once, on the first cursor).
     const c = changes.reduce((a, b) => (b.offset < a.offset ? b : a));
     const segs = c.text.split('\n');
+    this.accRemove(meta.key, c.line, c.removed); // typing over a selection
     this.accAdd(meta, c.line, source, segs[0]);
     if (segs.length > 1) {
       this.finishLine(meta.key);
@@ -408,6 +429,20 @@ class ActivityTracker {
     }
     const n = nonWsLength(text);
     if (n) acc.chars[source] = (acc.chars[source] || 0) + n;
+  }
+
+  /**
+   * Text deleted from the line being written takes back what was counted for it, from every source
+   * in proportion. Typing a line and deleting it again then leaves nothing to count.
+   */
+  accRemove(key, line, removed) {
+    const acc = this.lineAcc.get(key);
+    if (!acc || acc.line !== line || !removed) return;
+    const n = nonWsLength(removed);
+    const total = Object.values(acc.chars).reduce((a, b) => a + b, 0);
+    if (!n || !total) return;
+    const keep = Math.max(0, total - n) / total;
+    for (const s of Object.keys(acc.chars)) acc.chars[s] *= keep;
   }
 
   finishLine(key) {
@@ -597,11 +632,21 @@ class ActivityTracker {
   /** Save pending stats. `notify: false` is for callers that are themselves reacting to a flush (the dashboard). */
   flush(notify = true) {
     try {
-      this.store.flush();
+      this.store.flush({ wait: false }); // never block the editor waiting for another window's save
       if (this.saveFailures >= 3) log.info('Saving stats works again.');
       this.saveFailures = 0;
       if (notify) this.onChange('flush');
     } catch (err) {
+      if (err.code === 'ELOCKED' && !this.lockRetries) {
+        // Another window is saving right now; that takes milliseconds. Try again shortly.
+        this.lockRetries = 1;
+        clearTimeout(this.retryTimer);
+        this.retryTimer = setTimeout(() => {
+          this.safe(() => this.flush(notify));
+          this.lockRetries = 0;
+        }, LOCK_RETRY_MS + Math.random() * LOCK_RETRY_MS);
+        return;
+      }
       // Unsaved numbers stay in memory and are retried at the next flush.
       this.saveFailures = (this.saveFailures || 0) + 1;
       log.error(`Could not save stats (attempt ${this.saveFailures})`, err);
@@ -618,6 +663,7 @@ class ActivityTracker {
     clearInterval(this.tickTimer);
     clearInterval(this.flushTimer);
     clearTimeout(this.externalTimer);
+    clearTimeout(this.retryTimer);
     this.closeOut();
     this.finishAllLines();
     if (this.watcher) this.watcher.dispose();

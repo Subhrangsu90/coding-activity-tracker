@@ -421,15 +421,20 @@
    * @param {'count'|'minutes'} unit
    */
   function niceTicks(max, unit) {
+    /** About 4 steps of 1, 2 or 5 times a power of ten. */
+    const niceStep = (/** @type {number} */ v) => {
+      const raw = Math.max(v, 1) / 4;
+      const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+      const norm = raw / mag;
+      return Math.max(1, (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10) * mag);
+    };
     let step;
     if (unit === 'minutes') {
       const steps = [5, 10, 15, 30, 60, 120, 180, 240, 360, 480, 720];
-      step = steps.find((s) => max / s <= 4) || 720;
+      // Past 48h (long ranges summed by hour of day), step in whole hours so there stay about 4 ticks.
+      step = steps.find((s) => max / s <= 4) || niceStep(max / 60) * 60;
     } else {
-      const raw = Math.max(max, 1) / 4;
-      const mag = Math.pow(10, Math.floor(Math.log10(raw)));
-      const norm = raw / mag;
-      step = Math.max(1, (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10) * mag);
+      step = niceStep(max);
     }
     const top = Math.max(step, Math.ceil(max / step) * step);
     const ticks = [];

@@ -182,14 +182,18 @@ class Store {
    * Run `fn` while holding the lock file shared by all VS Code windows.
    * The lock holds a token unique to this attempt, so a window only ever deletes its own lock.
    */
-  withLock(fn) {
+  withLock(fn, wait = true) {
     fs.mkdirSync(this.dir, { recursive: true });
     const token = newToken();
-    const deadline = Date.now() + this.lockWaitMs;
+    const deadline = Date.now() + (wait ? this.lockWaitMs : 0);
     for (;;) {
       if (createLock(this.lockFile, token)) break;
       if (isStale(this.lockFile) && this.clearStaleLock()) continue;
-      if (Date.now() >= deadline) throw new Error('the stats file is locked by another VS Code window');
+      if (Date.now() >= deadline) {
+        const err = new Error('the stats file is locked by another VS Code window');
+        err.code = 'ELOCKED';
+        throw err;
+      }
       sleepSync(20);
     }
     try {
@@ -240,11 +244,17 @@ class Store {
     }
   }
 
-  /** Add pending deltas to the file. Pending data is kept if the save fails (it throws), and retried next time. */
-  flush() {
+  /**
+   * Add pending deltas to the file. Pending data is kept if the save fails (it throws), and retried next time.
+   * With nothing to save, re-reads the file, so totals saved by other windows show up here too.
+   * `wait: false` fails at once (code ELOCKED) if another window is saving, instead of blocking this
+   * window for up to lockWaitMs; the caller retries a moment later.
+   * @param {{wait?: boolean}} [opts]
+   */
+  flush({ wait = true } = {}) {
     const keys = Object.keys(this.pending);
     if (!keys.length) {
-      if (!this.cache) this.cache = this.readForView();
+      this.cache = this.readForView();
       return this.cache;
     }
     const data = this.withLock(() => {
@@ -254,7 +264,7 @@ class Store {
       d.updatedAt = new Date().toISOString();
       this.writeAtomic(JSON.stringify(d));
       return d;
-    });
+    }, wait);
     this.pending = {};
     this.cache = data;
     return data;

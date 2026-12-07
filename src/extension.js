@@ -63,6 +63,7 @@ function activate(context) {
       });
       if (!target) return;
       const body = pick.ext === 'csv' ? toCsv(data) : JSON.stringify(data, null, 2);
+      if (target.scheme === 'file') tracker.ignoreOwnWrite(target.fsPath); // don't count the export as code you wrote
       try {
         await vscode.workspace.fs.writeFile(target, Buffer.from(body, 'utf8'));
       } catch (err) {

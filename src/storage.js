@@ -1,4 +1,5 @@
 'use strict';
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
@@ -23,6 +24,46 @@ const READ_RETRIES = 3;
 /** Block for `ms` (the store is synchronous so a save can't interleave with edits). */
 function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function newToken() {
+  return `${process.pid}-${crypto.randomBytes(8).toString('hex')}`;
+}
+
+/** Create `file` holding `token` if it doesn't exist. True if this call created it. */
+function createLock(file, token) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'wx');
+  } catch (err) {
+    if (err.code === 'EEXIST') return false;
+    throw err;
+  }
+  try {
+    fs.writeSync(fd, token);
+  } finally {
+    fs.closeSync(fd);
+  }
+  return true;
+}
+
+/** True if `file` exists and is older than LOCK_STALE_MS. */
+function isStale(file) {
+  try {
+    return Date.now() - fs.statSync(file).mtimeMs > LOCK_STALE_MS;
+  } catch {
+    return false; // gone: the caller tries to create it again
+  }
+}
+
+/** Delete `file` if it still holds `token` (or always, when token is null: a lock found stale). */
+function releaseLock(file, token) {
+  try {
+    if (token !== null && fs.readFileSync(file, 'utf8') !== token) return; // taken over: not ours anymore
+    fs.unlinkSync(file);
+  } catch {
+    /* already gone */
+  }
 }
 
 function safeKey(k) {
@@ -82,6 +123,7 @@ class Store {
     this.dir = dir;
     this.file = path.join(dir, 'activity.json');
     this.lockFile = `${this.file}.lock`;
+    this.takeoverFile = `${this.file}.lock-takeover`;
     this.lockWaitMs = opts.lockWaitMs ?? LOCK_WAIT_MS;
     this.pending = {};
     this.cache = null;
@@ -136,37 +178,46 @@ class Store {
     return emptyData();
   }
 
-  /** Run `fn` while holding the lock file shared by all VS Code windows. */
+  /**
+   * Run `fn` while holding the lock file shared by all VS Code windows.
+   * The lock holds a token unique to this attempt, so a window only ever deletes its own lock.
+   */
   withLock(fn) {
     fs.mkdirSync(this.dir, { recursive: true });
+    const token = newToken();
     const deadline = Date.now() + this.lockWaitMs;
     for (;;) {
-      try {
-        fs.closeSync(fs.openSync(this.lockFile, 'wx'));
-        break;
-      } catch (err) {
-        if (err.code !== 'EEXIST') throw err;
-      }
-      try {
-        if (Date.now() - fs.statSync(this.lockFile).mtimeMs > LOCK_STALE_MS) {
-          fs.unlinkSync(this.lockFile);
-          continue;
-        }
-      } catch {
-        continue; // released meanwhile: try again
-      }
+      if (createLock(this.lockFile, token)) break;
+      if (isStale(this.lockFile) && this.clearStaleLock()) continue;
       if (Date.now() >= deadline) throw new Error('the stats file is locked by another VS Code window');
       sleepSync(20);
     }
     try {
       return fn();
     } finally {
-      try {
-        fs.unlinkSync(this.lockFile);
-      } catch {
-        /* already gone */
-      }
+      releaseLock(this.lockFile, token);
     }
+  }
+
+  /**
+   * Delete a lock left by a crashed window. Checking its age and deleting it are two steps, so two
+   * windows could otherwise both see it as stale, and the second would delete the fresh lock the first
+   * just made. Only the window holding the takeover lock may delete, after checking the age again.
+   * Returns true if the caller should retry at once.
+   */
+  clearStaleLock() {
+    const token = newToken();
+    if (!createLock(this.takeoverFile, token)) {
+      // Another window is clearing it. A takeover lock that is itself old was left by a crash mid-takeover.
+      if (isStale(this.takeoverFile)) releaseLock(this.takeoverFile, null);
+      return false;
+    }
+    try {
+      if (isStale(this.lockFile)) releaseLock(this.lockFile, null);
+    } finally {
+      releaseLock(this.takeoverFile, token);
+    }
+    return true;
   }
 
   writeAtomic(json) {

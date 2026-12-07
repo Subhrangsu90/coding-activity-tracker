@@ -128,6 +128,33 @@ test('store: a lock left by a crashed window is cleared', () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('store: a window never deletes a lock another window took over', () => {
+  const dir = tmpStore();
+  const s = new Store(dir, { lockWaitMs: 50 });
+  s.withLock(() => {
+    fs.writeFileSync(s.lockFile, 'other-window-token'); // our lock was taken over while we worked
+  });
+  assert.strictEqual(fs.readFileSync(s.lockFile, 'utf8'), 'other-window-token', 'the other window keeps its lock');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('store: a stale lock is only cleared by the window holding the takeover lock', () => {
+  const dir = tmpStore();
+  const s = new Store(dir, { lockWaitMs: 50 });
+  const old = new Date(Date.now() - 60_000);
+  fs.writeFileSync(s.lockFile, 'crashed');
+  fs.utimesSync(s.lockFile, old, old);
+  fs.writeFileSync(s.takeoverFile, 'other'); // another window is clearing it right now
+  bump(s.day('2026-12-07'), ['saves'], 1);
+  assert.throws(() => s.flush(), /locked/);
+  assert.strictEqual(fs.readFileSync(s.lockFile, 'utf8'), 'crashed', 'left to the other window');
+  fs.utimesSync(s.takeoverFile, old, old); // that window crashed mid-takeover
+  s.flush();
+  assert.strictEqual(new Store(dir).snapshot(true).days['2026-12-07'].saves, 1);
+  assert.ok(!fs.existsSync(s.lockFile) && !fs.existsSync(s.takeoverFile), 'both locks released');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('store: reading for display never moves an invalid file; a save keeps it aside', () => {
   const dir = tmpStore();
   const s = new Store(dir);

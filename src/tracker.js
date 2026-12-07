@@ -24,6 +24,7 @@ const TICK_MS = 15_000;
 const FLUSH_MS = 30_000;
 const MIN_LINE_CHARS = 3; // a line counts once 3+ non-space characters were added to it
 const EXTERNAL_DEBOUNCE_MS = 1500;
+const OWN_WRITE_IGNORE_MS = 10_000; // watcher events can arrive a few seconds after we write
 const EXTERNAL_BULK_LIMIT = 25; // more files than this at once = git checkout / install: skip
 const EXTERNAL_QUEUE_MAX = 500;
 const EXTERNAL_MAX_BYTES = 1_000_000;
@@ -67,6 +68,8 @@ class ActivityTracker {
     this.savingSince = new Map(); // uri -> time onWillSave fired
     this.debugStarts = new Map();
     this.externalQueue = new Map();
+    this.reloadQueue = new Map(); // uri -> lines/chars of open documents reloaded from disk, awaiting the bulk check
+    this.ignoredWrites = new Map(); // fsPath -> time until which watcher events for it are ignored (our own exports)
     this.externalOverflow = false;
     this.externalTimer = null;
     this.watcher = null;
@@ -196,6 +199,21 @@ class ActivityTracker {
     this.onChange('tick');
   }
 
+  /**
+   * Count time up to `now` when you leave (blur, pause, shutdown), then stop the clock.
+   * Unlike touch(), this never starts a new session: leaving after a break is not coding.
+   */
+  closeOut(now = Date.now()) {
+    if (this.paused) return;
+    if (this.anchor && now - this.anchor <= this.idleMs()) {
+      this.creditTime(now - this.anchor, now);
+      this.lastSeen = now;
+    }
+    this.anchor = 0;
+    this.updateContext();
+    this.onChange('tick');
+  }
+
   creditTime(delta, now) {
     if (delta <= 0) return;
     const day = this.day(now);
@@ -215,8 +233,7 @@ class ActivityTracker {
     if (state.focused) {
       this.touch();
     } else {
-      this.touch(Date.now(), true); // count up to the moment you left
-      this.anchor = 0; // time away from the window doesn't count
+      this.closeOut(); // count up to the moment you left; time away doesn't count
       this.finishAllLines();
       this.flush();
     }
@@ -283,6 +300,15 @@ class ActivityTracker {
     if (shadow !== undefined) this.applyShadow(doc, key, shadow, changes);
     if (this.paused) return;
 
+    const isUndoRedo =
+      e.reason === vscode.TextDocumentChangeReason.Undo || e.reason === vscode.TextDocumentChangeReason.Redo;
+    if (!doc.isDirty && !isUndoRedo) {
+      // VS Code reloaded an open file from disk (git checkout/pull, a tool or agent writing the file).
+      // Any edit in the editor leaves the document dirty, so this isn't typing, a paste, or AI in the editor.
+      this.queueReload(doc, key, changes);
+      return;
+    }
+
     const now = Date.now();
     const win = vscode.window;
     const isActiveEditor = !!win.activeTextEditor && win.activeTextEditor.document === doc;
@@ -296,8 +322,7 @@ class ActivityTracker {
       isActiveEditor,
       windowFocused,
       aiAcceptPending,
-      isUndoRedo:
-        e.reason === vscode.TextDocumentChangeReason.Undo || e.reason === vscode.TextDocumentChangeReason.Redo,
+      isUndoRedo,
       inSaveWindow: !!savingAt && now - savingAt < SAVE_WINDOW_MS,
       clipboard: null,
     };
@@ -432,8 +457,17 @@ class ActivityTracker {
     return SKIP_FILE.test(base) || parts.some((p) => excluded.has(p));
   }
 
+  /** Ignore watcher events for a file this extension writes itself (an export), so it isn't counted as your code. */
+  ignoreOwnWrite(fsPath) {
+    const now = Date.now();
+    for (const [p, until] of this.ignoredWrites) if (until <= now) this.ignoredWrites.delete(p);
+    this.ignoredWrites.set(fsPath, now + OWN_WRITE_IGNORE_MS);
+    this.baselines.delete(fsPath);
+  }
+
   queueExternal(uri, kind) {
     if (this.paused || uri.scheme !== 'file' || this.isExcludedPath(uri)) return;
+    if ((this.ignoredWrites.get(uri.fsPath) || 0) > Date.now()) return; // our own export
     const key = uri.toString();
     if (vscode.workspace.textDocuments.some((d) => d.uri.toString() === key)) return; // editor events cover it
     if (this.externalQueue.size >= EXTERNAL_QUEUE_MAX) this.externalOverflow = true;
@@ -445,15 +479,55 @@ class ActivityTracker {
     this.externalTimer = setTimeout(() => this.processExternal(), EXTERNAL_DEBOUNCE_MS);
   }
 
+  /**
+   * An open document was reloaded from disk. Count it like a change to a file that isn't open,
+   * in the same batch, so a checkout that touches open and closed files is skipped as a whole.
+   */
+  queueReload(doc, key, changes) {
+    this.finishLine(key);
+    if (!this.cfg().get('trackExternalChanges', true) || this.isExcludedPath(doc.uri)) return;
+    let added = 0;
+    let removedChars = 0;
+    let insertedChars = 0;
+    for (const c of changes) {
+      added += lineDiff(c.removed || '', c.text).added;
+      removedChars += nonWsLength(c.removed || '');
+      insertedChars += nonWsLength(c.text);
+    }
+    const prev = this.reloadQueue.get(key);
+    const entry = prev || { added: 0, chars: 0, lang: doc.languageId, project: this.projectFor(doc.uri) };
+    entry.added += added;
+    entry.chars += insertedChars - removedChars;
+    if (this.externalQueue.size + this.reloadQueue.size >= EXTERNAL_QUEUE_MAX) this.externalOverflow = true;
+    if (!this.externalOverflow) this.reloadQueue.set(key, entry);
+    clearTimeout(this.externalTimer);
+    this.externalTimer = setTimeout(() => this.processExternal(), EXTERNAL_DEBOUNCE_MS);
+  }
+
   processExternal() {
     const batch = [...this.externalQueue];
+    const reloads = [...this.reloadQueue.values()];
     const overflow = this.externalOverflow;
     this.externalQueue.clear();
+    this.reloadQueue.clear();
     this.externalOverflow = false;
-    if (overflow || batch.length > EXTERNAL_BULK_LIMIT) {
+    if (overflow || batch.length + reloads.length > EXTERNAL_BULK_LIMIT) {
       // Many files at once: a git checkout, install, or build. Not someone writing code.
       for (const [p] of batch) this.baselines.delete(p);
       return;
+    }
+    if (!this.paused) {
+      const now = Date.now();
+      for (const r of reloads) {
+        if (!r.added) continue;
+        const chars = Math.max(0, r.chars);
+        const day = this.day(now);
+        bump(day, ['chars', 'external'], chars);
+        bump(day, ['languages', r.lang, 'chars', 'external'], chars);
+        bump(day, ['inserts', 'external'], 1);
+        this.creditLines('external', r.added, { now, lang: r.lang, project: r.project });
+      }
+      if (reloads.length) this.onChange('tick');
     }
     for (const [p, kind] of batch) {
       this.processExternalFile(p, kind).catch((err) => {
@@ -509,7 +583,7 @@ class ActivityTracker {
 
   async togglePause() {
     if (!this.paused) {
-      this.touch(Date.now(), true);
+      this.closeOut();
       this.finishAllLines();
       this.flush();
     }
@@ -544,7 +618,7 @@ class ActivityTracker {
     clearInterval(this.tickTimer);
     clearInterval(this.flushTimer);
     clearTimeout(this.externalTimer);
-    this.touch(Date.now());
+    this.closeOut();
     this.finishAllLines();
     if (this.watcher) this.watcher.dispose();
     for (const d of this.disposables) d.dispose();

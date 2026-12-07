@@ -1,5 +1,9 @@
 /* Series colors: validated categorical palette (light + dark steps). Chrome follows the VS Code theme. */
 body {
+  --c-lang1: #008a17;
+  --c-lang2: #6a4ce2;
+  --c-lang3: #ec4647;
+  --c-other: #a3a3a3;
   --c-manual: #257de0;
   --c-ai: #f47230;
   --c-agent: #00b894;
@@ -17,6 +21,10 @@ body {
 }
 body.vscode-dark,
 body.vscode-high-contrast {
+  --c-lang1: #0aac23;
+  --c-lang2: #9887ef;
+  --c-lang3: #eb6263;
+  --c-other: #5e5e5e;
   --c-manual: #338ced;
   --c-ai: #e76624;
   --c-agent: #00a888;
@@ -30,6 +38,10 @@ body.vscode-high-contrast {
   --border: var(--vscode-panel-border, rgba(255, 255, 255, 0.1));
 }
 body.vscode-high-contrast-light {
+  --c-lang1: #008a17;
+  --c-lang2: #6a4ce2;
+  --c-lang3: #ec4647;
+  --c-other: #a3a3a3;
   --c-manual: #257de0;
   --c-ai: #f47230;
   --c-agent: #00b894;
@@ -146,7 +158,8 @@ button:focus-visible,
 /* Stat tiles */
 .tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+  /* 9 tiles: a full 3 x 3 grid when there's room, then 2 columns, then 1. */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 12px;
 }
@@ -158,6 +171,14 @@ button:focus-visible,
 }
 .tile {
   padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+}
+@media (max-width: 860px) {
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 520px) {
+  .tiles { grid-template-columns: minmax(0, 1fr); }
 }
 .tile-label {
   color: var(--text-2);
@@ -177,6 +198,136 @@ button:focus-visible,
 .tile-sub {
   color: var(--text-2);
   font-size: 12px;
+}
+.tile-trend {
+  color: var(--text-2);
+  font-size: 12px;
+  margin-bottom: 2px;
+}
+.tile-trend .delta {
+  /* Neutral on purpose: more AI or more pasting is neither good nor bad. */
+  color: var(--vscode-foreground);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.spark {
+  display: block;
+  width: 100%;
+  height: 24px;
+  margin-top: auto; /* sit on the tile's bottom edge, so lines align across a row */
+  padding-top: 8px;
+  box-sizing: content-box;
+  --spark: var(--c-time);
+}
+.spark.s-agent { --spark: var(--c-agent); }
+.spark.s-ai { --spark: var(--c-ai); }
+.spark.s-paste { --spark: var(--c-paste); }
+.spark-line {
+  fill: none;
+  stroke: var(--spark);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.spark-area {
+  fill: var(--spark);
+  opacity: 0.12;
+}
+/* Language colours (palette slots 6-8, validated; grey "Other") */
+.s-lang1 { fill: var(--c-lang1); }
+.s-lang2 { fill: var(--c-lang2); }
+.s-lang3 { fill: var(--c-lang3); }
+.s-other { fill: var(--c-other); }
+.sw.s-lang1 { background: var(--c-lang1); }
+.sw.s-lang2 { background: var(--c-lang2); }
+.sw.s-lang3 { background: var(--c-lang3); }
+.sw.s-other { background: var(--c-other); }
+
+/* Area chart: a 2px line on top of a light wash per series, crosshair on hover */
+.area { fill-opacity: 0.14; stroke: none; }
+.line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.st-time { stroke: var(--c-time); }
+.st-agent { stroke: var(--c-agent); }
+.xhair { stroke: var(--text-2); stroke-width: 1; opacity: 0; pointer-events: none; }
+.dot { opacity: 0; stroke: var(--surface); stroke-width: 2; pointer-events: none; }
+.xcol:has(.hit.on) .xhair,
+.xcol:has(.hit:focus-visible) .xhair,
+.xcol:has(.hit.on) .dot,
+.xcol:has(.hit:focus-visible) .dot { opacity: 1; }
+.hit.band.on { fill: transparent; }
+
+/* Donuts: 2px surface gap between parts, the figure in the middle */
+.donut-row {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
+  margin: 4px 0 12px;
+}
+.donut { flex: none; overflow: visible; }
+.donut-seg { stroke: var(--surface); stroke-width: 2; cursor: default; }
+.donut-seg.on, .donut-seg:focus-visible { opacity: 0.82; outline: none; }
+.donut-empty { fill: var(--track); }
+.donut-big { fill: var(--text); font-size: 20px; font-weight: 600; }
+.donut-small { fill: var(--text-2); font-size: 11px; }
+.donut-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  min-width: 160px;
+  flex: 1;
+  font-size: 12px;
+}
+.donut-legend li { display: flex; align-items: center; gap: 6px; }
+.donut-legend .dl-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.donut-legend b { font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* 24-hour clock */
+.clock-row {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+.clock { flex: none; }
+.clock svg { display: block; overflow: visible; }
+.ring { fill: none; }
+.wedge { stroke: var(--surface); stroke-width: 1; }
+.dayparts { flex: 1; min-width: 240px; max-width: 420px; }
+
+/* Year heatmap */
+.heatmap {
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+.heatmap svg {
+  display: block;
+}
+.hm-0 { fill: var(--track); }
+.hm-1, .hm-2, .hm-3, .hm-4 { fill: var(--c-time); }
+.hm-1 { fill-opacity: 0.3; }
+.hm-2 { fill-opacity: 0.55; }
+.hm-3 { fill-opacity: 0.8; }
+.hm-cell.hm-today { stroke: var(--text-2); stroke-width: 1; }
+.hm-cell.on { stroke: var(--text); stroke-width: 1.5; }
+.sw.hm-0 { background: var(--track); }
+.sw.hm-1, .sw.hm-2, .sw.hm-3, .sw.hm-4 { background: var(--c-time); }
+.sw.hm-1 { opacity: 0.3; }
+.sw.hm-2 { opacity: 0.55; }
+.sw.hm-3 { opacity: 0.8; }
+.heat-legend {
+  margin: 10px 0 0;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
 .card {

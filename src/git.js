@@ -49,4 +49,26 @@ function reflogChangesFiles(line) {
   return !/^commit( \([^)]*\))?:/.test(msg);
 }
 
-module.exports = { gitPathKind, reflogChangesFiles };
+/**
+ * The branch named by a .git/HEAD file: "ref: refs/heads/feature/x" -> "feature/x".
+ * A detached HEAD (a commit id) -> "detached @ 1a2b3c4". Empty or unreadable -> null.
+ * @param {string} content
+ */
+function branchFromHead(content) {
+  const text = (content || '').trim();
+  const ref = /^ref:\s*refs\/heads\/(.+)$/.exec(text);
+  if (ref) return ref[1];
+  if (/^[0-9a-f]{7,64}$/i.test(text)) return `detached @ ${text.slice(0, 7)}`;
+  return null;
+}
+
+/**
+ * In worktrees and submodules, .git is a file: "gitdir: <path>". Returns that path, or null.
+ * @param {string} content
+ */
+function gitDirFromFile(content) {
+  const m = /^gitdir:\s*(.+)$/m.exec(content || '');
+  return m ? m[1].trim() : null;
+}
+
+module.exports = { gitPathKind, reflogChangesFiles, branchFromHead, gitDirFromFile };

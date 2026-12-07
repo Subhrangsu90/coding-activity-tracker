@@ -199,6 +199,12 @@
       ${hasAny ? '' : `<div class="banner">No activity recorded yet. Start coding; numbers are saved every 30 seconds.</div>`}
       ${tiles(agg, days, keys)}
       <section class="card">
+        <h2>Your year</h2>
+        <p class="muted small">${esc(yearSummary(days, payload.today))}</p>
+        <div class="heatmap" id="c-year"></div>
+        ${heatLegend()}
+      </section>
+      <section class="card">
         <h2>New lines per day, by source</h2>
         ${legend(sources)}
         <div class="chart" id="c-lines"></div>
@@ -219,12 +225,13 @@
         <h2>Time of day</h2>
         <p class="muted small">Your active time and AI agent time by hour, ${esc(rangeLabel(keys).toLowerCase())}</p>
         ${legend(TIME_SERIES)}
-        <div class="chart" id="c-hours"></div>
+        <div class="clock-row"><div class="clock" id="c-hours"></div>${dayParts(agg.hours || {}, agg.agentHours || {})}</div>
       </section>
       <div class="grid2">
-        <section class="card"><h2>Languages</h2>${breakdownTable(agg.languages, 'language')}</section>
+        ${languagesCard(agg)}
         <section class="card"><h2>Projects</h2>${breakdownTable(agg.projects, 'project')}</section>
       </div>
+      ${branchesCard(agg)}
       <section class="card">
         <h2>Other activity</h2>
         ${otherActivity(agg)}
@@ -238,6 +245,7 @@
       ${howItWorks()}
     `;
 
+    yearHeatmap(/** @type {HTMLElement} */ (document.getElementById('c-year')), days, payload.today);
     columnChart(/** @type {HTMLElement} */ (document.getElementById('c-lines')), {
       id: 'lines',
       aria: 'Stacked columns: new lines per day by source',
@@ -247,9 +255,9 @@
       unit: 'count',
       height: 240,
     });
-    columnChart(/** @type {HTMLElement} */ (document.getElementById('c-time')), {
+    (chartKeys.length > 14 ? areaChart : columnChart)(/** @type {HTMLElement} */ (document.getElementById('c-time')), {
       id: 'time',
-      aria: 'Stacked columns: your active minutes and AI agent minutes per day',
+      aria: `Stacked ${chartKeys.length > 14 ? 'areas' : 'columns'}: your active minutes and AI agent minutes per day`,
       cats: chartKeys.map((k) => ({ label: shortDate(k), title: longDate(k) })),
       series: TIME_SERIES,
       value: (i, s) => dayMs(chartKeys[i], s),
@@ -258,16 +266,7 @@
     });
     const hours = agg.hours || {};
     const agentHours = agg.agentHours || {};
-    columnChart(/** @type {HTMLElement} */ (document.getElementById('c-hours')), {
-      id: 'hours',
-      aria: 'Stacked columns: your active minutes and AI agent minutes by hour of day',
-      cats: Array.from({ length: 24 }, (_, h) => ({ label: hourLabel(h), title: `${hourLabel(h)} – ${hourLabel((h + 1) % 24)}` })),
-      series: TIME_SERIES,
-      value: (i, s) => ((s === 'agent' ? agentHours : hours)[String(i)] || 0) / 60000,
-      unit: 'minutes',
-      height: 180,
-      labelEvery: 3,
-    });
+    clockChart(/** @type {HTMLElement} */ (document.getElementById('c-hours')), hours, agentHours);
 
     if (refocus) {
       const el = /** @type {HTMLElement | SVGElement | null} */ (app.querySelector(refocus));
@@ -286,28 +285,94 @@
     return `${hh}${h < 12 ? 'am' : 'pm'}`;
   }
 
+  /** The same number of days just before `keys`, to compare with; none for All time. */
+  function previousKeys(/** @type {string[]} */ keys) {
+    if (state.range === 'all' || !keys.length) return [];
+    const first = parseKey(keys[0]);
+    return keys.map((_, i) => keyOf(new Date(first.getFullYear(), first.getMonth(), first.getDate() - keys.length + i)));
+  }
+
+  const sumDays = (/** @type {string[]} */ ks, /** @type {any} */ days) => ks.reduce((a, k) => (days[k] ? addInto(a, days[k]) : a), {});
+  const share = (/** @type {any} */ d) => (editorLines(d) > 0 ? (aiLines(d) / editorLines(d)) * 100 : null);
+  const pace = (/** @type {any} */ d) => {
+    const m = ((d && d.activeMs) || 0) / 60000;
+    return m >= 1 ? ((d.chars || {}).manual || 0) / m : 0;
+  };
+  const longestOf = (/** @type {string[]} */ ks, /** @type {any} */ days) => ks.reduce((m, k) => Math.max(m, (days[k] && days[k].longestSessionMs) || 0), 0);
+
+  /**
+   * Change versus the previous period: "▲ 18%", or "▲ 5 pts" for percentages. Neutral colour: more AI or more
+   * pasting is neither good nor bad. Screen readers get words instead of arrows.
+   */
+  function delta(/** @type {number|null} */ cur, /** @type {number|null} */ prev, /** @type {'pct'|'pts'} */ kind, /** @type {string} */ vs) {
+    if (cur === null || prev === null) return '';
+    let text = '';
+    let words = '';
+    if (kind === 'pts') {
+      const d = Math.round(cur - prev);
+      text = d ? `${d > 0 ? '▲' : '▼'} ${Math.abs(d)} pts` : '= 0 pts';
+      words = d ? `${d > 0 ? 'up' : 'down'} ${Math.abs(d)} points` : 'no change';
+    } else {
+      if (prev === 0 && cur === 0) return '';
+      if (prev === 0) {
+        const none = state.range === '1' ? 'none yesterday' : `none in the previous ${vs.replace(/^vs previous /, '')}`;
+        return `<div class="tile-trend">${esc(none)}</div>`;
+      } else {
+        const d = Math.round(((cur - prev) / prev) * 100);
+        text = d ? `${d > 0 ? '▲' : '▼'} ${Math.abs(d)}%` : '= 0%';
+        words = d ? `${d > 0 ? 'up' : 'down'} ${Math.abs(d)} percent` : 'no change';
+      }
+    }
+    return `<div class="tile-trend"><span class="delta" aria-hidden="true">${text}</span><span class="sr-only">${words}</span> ${esc(vs)}</div>`;
+  }
+
+  /** A small line of the last 14 days, today on the right. */
+  function spark(/** @type {number[]} */ values, /** @type {string} */ color = 'time') {
+    const max = Math.max(...values);
+    if (!(max > 0)) return '';
+    const n = values.length;
+    const pts = values.map((v, i) => `${((i / (n - 1)) * 100).toFixed(1)},${(22 - (v / max) * 20).toFixed(1)}`);
+    return `<svg class="spark s-${color}" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true">
+      <polygon class="spark-area" points="0,24 ${pts.join(' ')} 100,24"/><polyline class="spark-line" points="${pts.join(' ')}"/></svg>`;
+  }
+
   function tiles(/** @type {any} */ agg, /** @type {any} */ days, /** @type {string[]} */ keys) {
+    const prevKeys = previousKeys(keys);
+    const prev = prevKeys.length ? sumDays(prevKeys, days) : null;
+    const vs = state.range === '1' ? 'vs yesterday' : `vs previous ${keys.length} days`;
+    const sparkKeys = dayRange('14', days, payload.today);
     const C = agg.chars || {};
-    const hand = L(agg, 'manual');
+    const ins = agg.inserts || {};
     const ai = aiLines(agg);
     const total = editorLines(agg);
-    const activeMin = (agg.activeMs || 0) / 60000;
-    const pace = activeMin >= 1 ? Math.round((C.manual || 0) / activeMin) : 0;
-    const longest = keys.reduce((m, k) => Math.max(m, (days[k] && days[k].longestSessionMs) || 0), 0);
-    const ins = agg.inserts || {};
-    const t = (/** @type {string} */ label, /** @type {string} */ value, /** @type {string} */ sub) =>
-      `<div class="tile"><div class="tile-label">${label}</div><div class="tile-value">${value}</div><div class="tile-sub">${sub}</div></div>`;
-    return `<section class="tiles">
-      ${t('Active coding time', dur(agg.activeMs), `${num(agg.sessions)} sessions · window open ${dur(agg.focusedMs)}`)}
-      ${t('AI agent time', dur(agg.agentMs), `agents working while you weren't · ${num(ins.agent)} agent edits`)}
-      ${t('Lines typed by hand', num(hand), `${num(C.manual)} characters · ${num(agg.keystrokes)} keystroke edits`)}
-      ${t('Lines from AI', num(ai), `${num(L(agg, 'ai'))} completions/chat · ${num(L(agg, 'agent'))} agent`)}
-      ${t('AI share of new lines', pct(ai, total), `of ${num(total)} lines added in the editor`)}
-      ${t('Lines pasted', num(L(agg, 'paste')), `${num(ins.paste)} pastes`)}
-      ${t('Typing pace', `${num(pace)}<span class="unit"> chars/min</span>`, 'hand-typed characters per active minute')}
-      ${t('Longest session', dur(longest), `${num(agg.deepWorkSessions)} focus sessions of 25 min or more`)}
-      ${t('Streak', `${streak(days, payload.today)}<span class="unit"> days</span>`, 'days in a row with 1+ min of coding')}
-    </section>`;
+
+    /** @type {{label:string, value:string, sub:string, cur?:number|null, prev?:number|null, kind?:'pct'|'pts', daily?:(d:any)=>number, color?:string}[]} */
+    const items = [
+      { label: 'Active coding time', value: dur(agg.activeMs), sub: `${num(agg.sessions)} sessions · window open ${dur(agg.focusedMs)}`,
+        cur: agg.activeMs || 0, prev: prev && (prev.activeMs || 0), daily: (d) => d.activeMs || 0 },
+      { label: 'AI agent time', value: dur(agg.agentMs), sub: `agents working while you weren't · ${num(ins.agent)} agent edits`,
+        cur: agg.agentMs || 0, prev: prev && (prev.agentMs || 0), daily: (d) => d.agentMs || 0, color: 'agent' },
+      { label: 'Lines typed by hand', value: num(L(agg, 'manual')), sub: `${num(C.manual)} characters · ${num(agg.keystrokes)} keystroke edits`,
+        cur: L(agg, 'manual'), prev: prev && L(prev, 'manual'), daily: (d) => L(d, 'manual') },
+      { label: 'Lines from AI', value: num(ai), sub: `${num(L(agg, 'ai'))} completions/chat · ${num(L(agg, 'agent'))} agent`,
+        cur: ai, prev: prev && aiLines(prev), daily: (d) => aiLines(d), color: 'ai' },
+      { label: 'AI share of new lines', value: pct(ai, total), sub: `of ${num(total)} lines added in the editor`,
+        cur: share(agg), prev: prev && share(prev), kind: 'pts', daily: (d) => share(d) || 0, color: 'ai' },
+      { label: 'Lines pasted', value: num(L(agg, 'paste')), sub: `${num(ins.paste)} pastes`,
+        cur: L(agg, 'paste'), prev: prev && L(prev, 'paste'), daily: (d) => L(d, 'paste'), color: 'paste' },
+      { label: 'Typing pace', value: `${num(pace(agg))}<span class="unit"> chars/min</span>`, sub: 'hand-typed characters per active minute',
+        cur: pace(agg) || null, prev: prev && (pace(prev) || null), daily: (d) => pace(d) },
+      { label: 'Longest session', value: dur(longestOf(keys, days)), sub: `${num(agg.deepWorkSessions)} focus sessions of 25 min or more`,
+        cur: longestOf(keys, days), prev: prev && longestOf(prevKeys, days), daily: (d) => d.longestSessionMs || 0 },
+      { label: 'Streak', value: `${streak(days, payload.today)}<span class="unit"> days</span>`, sub: 'days in a row with 1+ min of coding' },
+    ];
+    return `<section class="tiles">${items
+      .map((it) => {
+        const trend = prev && it.cur !== undefined ? delta(it.cur ?? null, it.prev ?? null, it.kind || 'pct', vs) : '';
+        const line = it.daily ? spark(sparkKeys.map((k) => (days[k] ? it.daily(days[k]) : 0)), it.color) : '';
+        return `<div class="tile"><div class="tile-label">${it.label}</div><div class="tile-value">${it.value}</div>${trend}<div class="tile-sub">${it.sub}</div>${line}</div>`;
+      })
+      .join('')}</section>`;
   }
 
   function legend(/** @type {{key:string,label:string}[]} */ series) {
@@ -318,37 +383,38 @@
     const total = sources.reduce((s, x) => s + L(agg, x.key), 0);
     const C = agg.chars || {};
     const ins = agg.inserts || {};
-    let bar = '';
-    if (total > 0) {
-      const W = 1000;
-      const H = 18;
-      let x = 0;
-      const parts = sources.filter((s) => L(agg, s.key) > 0);
-      parts.forEach((s, i) => {
-        const v = L(agg, s.key);
-        const w = (v / total) * W;
-        const gap = i < parts.length - 1 ? 4 : 0;
-        const id = `src-${s.key}`;
-        tips.set(id, tipHtml(s.label, [{ key: s.key, label: 'Lines', value: num(v) }, { key: '', label: 'Share', value: pct(v, total) }]));
-        bar += `<rect class="s-${s.key}" x="${x.toFixed(1)}" y="0" width="${Math.max(1, w - gap).toFixed(1)}" height="${H}" rx="0"/>`;
-        bar += `<rect class="hit" data-tip="${id}" tabindex="0" aria-label="${esc(`${s.label}: ${v} lines`)}" x="${x.toFixed(1)}" y="0" width="${Math.max(1, w).toFixed(1)}" height="${H}"/>`;
-        x += w;
-      });
-      bar = `<svg class="share" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Share of lines by source">${bar}</svg>`;
-    } else {
-      bar = `<p class="muted">No lines yet in this range.</p>`;
-    }
+    const parts = sources.map((s) => ({ key: s.key, label: s.label, value: L(agg, s.key), fmt: `${num(L(agg, s.key))} lines` }));
+    const chart =
+      total > 0
+        ? `<div class="donut-row">${donut(parts, { id: 'src', size: 148, big: pct(aiLines(agg), editorLines(agg)), small: 'AI share', aria: 'Donut: share of new lines by source' })}${donutLegend(parts)}</div>`
+        : `<p class="muted">No lines yet in this range.</p>`;
     const rows = sources.map(
       (s) => `<tr><td><span class="sw s-${s.key}"></span>${esc(s.label)}</td>
         <td class="n">${num(L(agg, s.key))}</td><td class="n">${pct(L(agg, s.key), total)}</td>
         <td class="n">${num(C[s.key])}</td><td class="n">${s.key === 'manual' ? num(agg.keystrokes) : num(ins[s.key])}</td></tr>`
     ).join('');
-    return `${bar}
+    return `${chart}
       <table class="tbl"><thead><tr><th>Source</th><th class="n">Lines</th><th class="n">Share</th><th class="n">Characters</th><th class="n">Edits</th></tr></thead>
       <tbody>${rows}</tbody></table>`;
   }
 
-  function breakdownTable(/** @type {any} */ map, /** @type {string} */ kind) {
+  /** Time and lines per git branch, as "project · branch" when there's more than one project. */
+  function branchesCard(/** @type {any} */ agg) {
+    const projects = Object.entries(agg.projects || {});
+    const withBranches = projects.filter(([, v]) => v && v.branches && Object.keys(v.branches).length);
+    if (!withBranches.length) return '';
+    /** @type {any} */
+    const map = {};
+    for (const [p, v] of withBranches) {
+      for (const [b, bv] of Object.entries(v.branches)) map[withBranches.length > 1 ? `${p} · ${b}` : b] = bv;
+    }
+    return `<section class="card"><h2>Branches</h2>
+      <p class="muted small">Time and new lines on each git branch${withBranches.length === 1 ? ` of ${esc(withBranches[0][0])}` : ''}</p>
+      ${breakdownTable(map, 'branch')}</section>`;
+  }
+
+  /** @param {(name: string) => string} [colorOf] swatch class for a row, matching a chart beside the table */
+  function breakdownTable(/** @type {any} */ map, /** @type {string} */ kind, colorOf) {
     const entries = Object.entries(map || {}).map(([name, v]) => ({
       name,
       ms: v.ms || 0,
@@ -367,11 +433,11 @@
       rows = rows.concat(rest);
     }
     const maxMs = Math.max(1, ...rows.map((r) => r.ms));
-    return `<table class="tbl"><thead><tr><th>${kind === 'language' ? 'Language' : 'Project'}</th><th>Time</th><th class="n"></th>
+    return `<table class="tbl"><thead><tr><th>${kind === 'language' ? 'Language' : kind === 'project' ? 'Project' : 'Branch'}</th><th>Time</th><th class="n"></th>
       <th class="n">By hand</th><th class="n">AI</th><th class="n">AI share</th></tr></thead><tbody>
       ${rows
         .map(
-          (r) => `<tr><td class="name" title="${esc(r.name)}">${esc(r.name)}</td>
+          (r) => `<tr><td class="name" title="${esc(r.name)}">${colorOf && colorOf(r.name) ? `<span class="sw s-${colorOf(r.name)}"></span>` : ''}${esc(r.name)}</td>
           <td class="barcell"><svg class="minibar" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="track" width="100" height="8"/><rect class="s-time" width="${((r.ms / maxMs) * 100).toFixed(1)}" height="8"/></svg></td>
           <td class="n">${dur(r.ms)}</td><td class="n">${num(r.hand)}</td><td class="n">${num(r.ai)}</td><td class="n">${pct(r.ai, r.total)}</td></tr>`
         )
@@ -428,6 +494,103 @@
         </ul>
       </details>
     </section>`;
+  }
+
+  // --------------------------------------------------------------- heatmap
+
+  /** Colour levels of the year heatmap, by your active time that day. */
+  const HEAT_LEVELS = [
+    { label: 'None', min: 0 },
+    { label: 'Under 30m', min: 1 },
+    { label: '30m–1h', min: 30 },
+    { label: '1–3h', min: 60 },
+    { label: '3h+', min: 180 },
+  ];
+  const heatLevel = (/** @type {number} */ ms) => {
+    const m = (ms || 0) / 60000;
+    if (m < 1) return 0;
+    let lvl = 1;
+    HEAT_LEVELS.forEach((l, i) => {
+      if (i > 0 && m >= l.min) lvl = i;
+    });
+    return lvl;
+  };
+
+  /** The days shown: from the Sunday on or before a year ago, through today. */
+  function yearDays(/** @type {string} */ today) {
+    const end = parseKey(today);
+    const yearAgo = new Date(end.getFullYear(), end.getMonth(), end.getDate() - 364);
+    const start = new Date(yearAgo.getFullYear(), yearAgo.getMonth(), yearAgo.getDate() - yearAgo.getDay());
+    const out = [];
+    for (let d = start; d <= end; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) out.push(d);
+    return out;
+  }
+
+  function yearSummary(/** @type {any} */ days, /** @type {string} */ today) {
+    let coded = 0;
+    let total = 0;
+    let best = 0;
+    let run = 0;
+    for (const d of yearDays(today)) {
+      const ms = (days[keyOf(d)] || {}).activeMs || 0;
+      total += ms;
+      if (ms >= 60000) {
+        coded++;
+        best = Math.max(best, ++run);
+      } else run = 0;
+    }
+    return `Last 12 months, whatever range is selected · ${num(coded)} days coded · ${dur(total)} in all · longest streak ${num(best)} days`;
+  }
+
+  function heatLegend() {
+    return `<ul class="legend heat-legend">${HEAT_LEVELS.map((l, i) => `<li><span class="sw hm-${i}"></span>${esc(l.label)}</li>`).join('')}</ul>`;
+  }
+
+  /** GitHub-style calendar: one column per week, one row per weekday, coloured by your active time. */
+  function yearHeatmap(/** @type {HTMLElement} */ el, /** @type {any} */ days, /** @type {string} */ today) {
+    const list = yearDays(today);
+    const weeks = Math.ceil(list.length / 7);
+    const left = 30;
+    const right = 24; // room for the last month's label
+    const top = 16;
+    const avail = Math.max(280, el.clientWidth) - left - right;
+    const step = Math.max(9, Math.min(20, Math.floor(avail / weeks))); // below 9 px it scrolls instead
+    const gap = step >= 12 ? 3 : 2;
+    const W = left + weeks * step + right;
+    const H = top + 7 * step;
+    let s = '';
+    ['Mon', 'Wed', 'Fri'].forEach((name, i) => {
+      s += `<text class="tick" x="${left - 6}" y="${top + (i * 2 + 1) * step + (step - gap) / 2}" dy="0.32em" text-anchor="end">${name}</text>`;
+    });
+    let lastMonth = -1;
+    let lastLabelWeek = -9;
+    list.forEach((d, i) => {
+      const w = Math.floor(i / 7);
+      const r = d.getDay();
+      if (r === 0 && d.getMonth() !== lastMonth) {
+        lastMonth = d.getMonth();
+        if (w - lastLabelWeek >= 3) {
+          s += `<text class="tick" x="${left + w * step}" y="${top - 5}">${d.toLocaleDateString(undefined, { month: 'short' })}</text>`;
+          lastLabelWeek = w;
+        }
+      }
+      const k = keyOf(d);
+      const day = days[k] || {};
+      const lvl = heatLevel(day.activeMs);
+      const id = `hm-${k}`;
+      tips.set(
+        id,
+        tipHtml(longDate(k), [
+          { key: 'time', label: 'You', value: dur(day.activeMs) },
+          { key: 'agent', label: 'AI agents', value: dur(day.agentMs) },
+          { key: '', label: 'New lines', value: num(editorLines(day) + L(day, 'external')) },
+        ])
+      );
+      const cls = `hm-cell hm-${lvl}${k === today ? ' hm-today' : ''}`;
+      s += `<rect class="${cls}" data-tip="${id}" x="${left + w * step}" y="${top + r * step}" width="${step - gap}" height="${step - gap}" rx="2"/>`;
+    });
+    el.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(`Calendar of active coding time per day. ${yearSummary(days, today)}`)}">${s}</svg>`;
+    el.scrollLeft = el.scrollWidth; // narrow panels: show the most recent weeks
   }
 
   // ---------------------------------------------------------------- charts
@@ -533,6 +696,223 @@
     });
     s += '</svg>';
     el.innerHTML = s;
+  }
+
+  // ------------------------------------------------------- area, donut, clock
+
+  /** Stacked area chart with a crosshair: for trends over many days. Same options as columnChart. */
+  function areaChart(/** @type {HTMLElement} */ el, /** @type {any} */ o) {
+    const W = Math.max(280, el.clientWidth);
+    const H = o.height;
+    const m = { t: 10, r: 12, b: 24, l: 44 };
+    const pw = W - m.l - m.r;
+    const ph = H - m.t - m.b;
+    const n = o.cats.length;
+    const vals = o.series.map((/** @type {any} */ se) => o.cats.map((/** @type {any} */ _, /** @type {number} */ i) => o.value(i, se.key) || 0));
+    const totals = o.cats.map((/** @type {any} */ _, /** @type {number} */ i) => vals.reduce((s, v) => s + v[i], 0));
+    const ticks = niceTicks(Math.max(0, ...totals), o.unit);
+    const top = ticks[ticks.length - 1];
+    const x = (/** @type {number} */ i) => m.l + (n === 1 ? pw / 2 : (pw * i) / (n - 1));
+    const y = (/** @type {number} */ v) => m.t + ph - (v / top) * ph;
+    const every = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(pw / 64))));
+
+    let s = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.aria)}">`;
+    for (const t of ticks) {
+      const yy = y(t).toFixed(1);
+      s += `<line class="${t === 0 ? 'axis' : 'gridline'}" x1="${m.l}" x2="${W - m.r}" y1="${yy}" y2="${yy}"/>`;
+      s += `<text class="tick" x="${m.l - 6}" y="${yy}" dy="0.32em" text-anchor="end">${fmtTick(t, o.unit)}</text>`;
+    }
+    o.cats.forEach((/** @type {any} */ c, /** @type {number} */ i) => {
+      if ((n - 1 - i) % every === 0) s += `<text class="tick" x="${x(i).toFixed(1)}" y="${H - 6}" text-anchor="middle">${esc(c.label)}</text>`;
+    });
+    // Each series' wash sits between its own top and the one below; its 2px line marks its top.
+    const base = o.cats.map(() => 0);
+    /** @type {number[][]} */
+    const tops = [];
+    o.series.forEach((/** @type {any} */ se, /** @type {number} */ j) => {
+      const upper = base.map((b, i) => b + vals[j][i]);
+      const fwd = upper.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`);
+      const back = base.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).reverse();
+      s += `<polygon class="area s-${se.key}" points="${fwd.join(' ')} ${back.join(' ')}"/>`;
+      s += `<polyline class="line st-${se.key}" points="${fwd.join(' ')}"/>`;
+      tops.push(upper);
+      upper.forEach((v, i) => (base[i] = v));
+    });
+    // Hover: one band per day; the crosshair and dots show for the hovered or focused band.
+    const band = n === 1 ? pw : pw / (n - 1);
+    o.cats.forEach((/** @type {any} */ c, /** @type {number} */ i) => {
+      const id = `${o.id}-${i}`;
+      const rows = o.series
+        .slice()
+        .reverse()
+        .map((/** @type {any} */ se) => ({ key: se.key, label: se.label, value: fmtValue(o.value(i, se.key) || 0, o.unit) }));
+      if (o.series.length > 1) rows.push({ key: '', label: 'Total', value: fmtValue(totals[i], o.unit) });
+      tips.set(id, tipHtml(c.title, rows));
+      const x0 = Math.max(m.l, x(i) - band / 2);
+      const x1 = Math.min(W - m.r, x(i) + band / 2);
+      s += `<g class="xcol"><line class="xhair" x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="${m.t}" y2="${m.t + ph}"/>`;
+      o.series.forEach((/** @type {any} */ se, /** @type {number} */ j) => {
+        if (vals[j][i] > 0) s += `<circle class="dot s-${se.key}" cx="${x(i).toFixed(1)}" cy="${y(tops[j][i]).toFixed(1)}" r="4"/>`;
+      });
+      s += `<rect class="hit band" data-tip="${id}" tabindex="0" aria-label="${esc(`${c.title}: ${fmtValue(totals[i], o.unit)}`)}" x="${x0.toFixed(1)}" y="${m.t}" width="${Math.max(1, x1 - x0).toFixed(1)}" height="${ph}"/></g>`;
+    });
+    el.innerHTML = s + '</svg>';
+  }
+
+  /** Path of a ring segment; angles in radians, 0 at the top, clockwise. */
+  function arcPath(/** @type {number} */ cx, /** @type {number} */ cy, /** @type {number} */ r0, /** @type {number} */ r1, /** @type {number} */ a0, /** @type {number} */ a1) {
+    if (a1 - a0 >= Math.PI * 2 - 1e-6) {
+      // A full ring can't be one arc: draw two halves.
+      return arcPath(cx, cy, r0, r1, a0, a0 + Math.PI) + arcPath(cx, cy, r0, r1, a0 + Math.PI, a1);
+    }
+    const p = (/** @type {number} */ r, /** @type {number} */ a) => `${(cx + r * Math.sin(a)).toFixed(2)},${(cy - r * Math.cos(a)).toFixed(2)}`;
+    const large = a1 - a0 > Math.PI ? 1 : 0;
+    return `M${p(r1, a0)}A${r1},${r1} 0 ${large} 1 ${p(r1, a1)}L${p(r0, a1)}A${r0},${r0} 0 ${large} 0 ${p(r0, a0)}Z`;
+  }
+
+  /**
+   * Donut of a whole split into a few parts, with a figure in the middle. Parts keep a 2px surface gap;
+   * each is its own hover target. Always paired with a table that carries the exact numbers.
+   * @param {{key:string, label:string, value:number, fmt:string}[]} parts
+   * @param {{id:string, size:number, big:string, small:string, aria:string}} o
+   */
+  function donut(parts, o) {
+    const total = parts.reduce((s, p) => s + p.value, 0);
+    const r1 = o.size / 2;
+    const r0 = r1 * 0.64;
+    let s = `<svg class="donut" width="${o.size}" height="${o.size}" viewBox="0 0 ${o.size} ${o.size}" role="img" aria-label="${esc(o.aria)}">`;
+    if (total > 0) {
+      let a = 0;
+      parts
+        .filter((p) => p.value > 0)
+        .forEach((p) => {
+          const span = (p.value / total) * Math.PI * 2;
+          const id = `${o.id}-${p.key}`;
+          tips.set(id, tipHtml(p.label, [{ key: p.key, label: p.fmt, value: pct(p.value, total) }]));
+          s += `<path class="donut-seg s-${p.key} hit-mark" data-tip="${id}" tabindex="0" aria-label="${esc(`${p.label}: ${p.fmt}, ${pct(p.value, total)}`)}" d="${arcPath(r1, r1, r0, r1 - 1, a, a + span)}"/>`;
+          a += span;
+        });
+    } else {
+      s += `<path class="donut-empty" d="${arcPath(r1, r1, r0, r1 - 1, 0, Math.PI * 2)}"/>`;
+    }
+    const fit = Math.min(20, (r0 * 2 * 0.8) / (Math.max(1, o.big.length) * 0.56)); // ~0.56em per character
+    s += `<text class="donut-big" x="${r1}" y="${r1}" dy="-0.05em" text-anchor="middle" style="font-size:${fit.toFixed(1)}px">${esc(o.big)}</text>`;
+    s += `<text class="donut-small" x="${r1}" y="${r1}" dy="1.35em" text-anchor="middle">${esc(o.small)}</text>`;
+    return s + '</svg>';
+  }
+
+  /** Legend beside a donut: swatch, name, share. */
+  function donutLegend(/** @type {{key:string,label:string,value:number}[]} */ parts) {
+    const total = parts.reduce((s, p) => s + p.value, 0);
+    return `<ul class="donut-legend">${parts
+      .filter((p) => p.value > 0)
+      .map((p) => `<li><span class="sw s-${p.key}"></span><span class="dl-name">${esc(p.label)}</span><b>${pct(p.value, total)}</b></li>`)
+      .join('')}</ul>`;
+  }
+
+  /** Languages with their own colour: the top 3 by time over all your data, so a colour never moves between ranges. */
+  function languageSlots() {
+    /** @type {Record<string, number>} */
+    const ms = {};
+    for (const d of Object.values(payload.data.days || {})) {
+      for (const [lang, v] of Object.entries(/** @type {any} */ (d).languages || {})) ms[lang] = (ms[lang] || 0) + ((/** @type {any} */ (v)).ms || 0);
+    }
+    /** @type {Record<string, string>} */
+    const slots = {};
+    Object.entries(ms)
+      .filter(([, v]) => v > 0)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .forEach(([lang], i) => (slots[lang] = `lang${i + 1}`));
+    return slots;
+  }
+
+  function languagesCard(/** @type {any} */ agg) {
+    const langs = agg.languages || {};
+    const slots = languageSlots();
+    const named = Object.entries(slots).map(([lang, key]) => ({ key, label: lang, value: (langs[lang] || {}).ms || 0 }));
+    const other = Object.entries(langs)
+      .filter(([lang]) => !slots[lang])
+      .reduce((s, [, v]) => s + ((/** @type {any} */ (v)).ms || 0), 0);
+    const parts = named.concat([{ key: 'other', label: 'Other', value: other }]).map((p) => ({ ...p, fmt: dur(p.value) }));
+    const total = parts.reduce((s, p) => s + p.value, 0);
+    const chart = total
+      ? `<div class="donut-row">${donut(parts, { id: 'lang', size: 132, big: dur(total), small: 'coding', aria: 'Donut: share of coding time per language' })}${donutLegend(parts)}</div>`
+      : '';
+    return `<section class="card"><h2>Languages</h2>${chart}${breakdownTable(langs, 'language', (name) => slots[name] || (total ? 'other' : ''))}</section>`;
+  }
+
+  /**
+   * 24-hour clock: one wedge per hour, midnight at the top, length = minutes (your time inside,
+   * AI agent time stacked outside). Rings mark the minutes; every wedge has a tooltip.
+   */
+  function clockChart(/** @type {HTMLElement} */ el, /** @type {any} */ hours, /** @type {any} */ agentHours) {
+    const avail = (el.parentElement || el).clientWidth;
+    // Beside the table when the card is wide; the full width (up to 360) when the table wraps below.
+    const size = Math.round(Math.min(360, Math.max(240, avail >= 640 ? avail * 0.42 : avail)));
+    const c = size / 2;
+    const rMax = c - 26;
+    const r0 = size * 0.17;
+    const you = Array.from({ length: 24 }, (_, h) => (hours[String(h)] || 0) / 60000);
+    const agent = Array.from({ length: 24 }, (_, h) => (agentHours[String(h)] || 0) / 60000);
+    const totals = you.map((v, h) => v + agent[h]);
+    const ticks = niceTicks(Math.max(0, ...totals), 'minutes');
+    const top = ticks[ticks.length - 1];
+    const r = (/** @type {number} */ v) => r0 + (v / top) * (rMax - r0);
+    const slice = (Math.PI * 2) / 24;
+    const pad = 0.018;
+    let s = `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="24-hour clock of your active time and AI agent time by hour">`;
+    let lastLabelR = -Infinity;
+    ticks.slice(1).forEach((t, i, rest) => {
+      s += `<circle class="gridline ring" cx="${c}" cy="${c}" r="${r(t).toFixed(1)}"/>`;
+      const outermost = i === rest.length - 1;
+      if (!outermost && r(t) - lastLabelR >= 14) {
+        s += `<text class="tick" x="${c + 4}" y="${(c - r(t)).toFixed(1)}" dy="-0.25em">${fmtTick(t, 'minutes')}</text>`;
+        lastLabelR = r(t);
+      }
+    });
+    s += `<circle class="axis ring" cx="${c}" cy="${c}" r="${r0}"/>`;
+    for (let h = 0; h < 24; h += 3) {
+      const a = h * slice;
+      s += `<text class="tick" x="${(c + (rMax + 16) * Math.sin(a)).toFixed(1)}" y="${(c - (rMax + 16) * Math.cos(a)).toFixed(1)}" dy="0.32em" text-anchor="middle">${hourLabel(h)}</text>`;
+    }
+    for (let h = 0; h < 24; h++) {
+      const a0 = h * slice + pad;
+      const a1 = (h + 1) * slice - pad;
+      if (you[h] > 0) s += `<path class="wedge s-time" d="${arcPath(c, c, r0, r(you[h]), a0, a1)}"/>`;
+      if (agent[h] > 0) s += `<path class="wedge s-agent" d="${arcPath(c, c, r(you[h]) + (you[h] > 0 ? 1.5 : 0), r(totals[h]) + 1.5, a0, a1)}"/>`;
+      const id = `hour-${h}`;
+      const title = `${hourLabel(h)} – ${hourLabel((h + 1) % 24)}`;
+      tips.set(id, tipHtml(title, [
+        { key: 'agent', label: 'AI agents', value: fmtValue(agent[h], 'minutes') },
+        { key: 'time', label: 'You', value: fmtValue(you[h], 'minutes') },
+        { key: '', label: 'Total', value: fmtValue(totals[h], 'minutes') },
+      ]));
+      s += `<path class="hit" data-tip="${id}" tabindex="0" aria-label="${esc(`${title}: ${fmtValue(totals[h], 'minutes')}`)}" d="${arcPath(c, c, r0, rMax, h * slice, (h + 1) * slice)}"/>`;
+    }
+    const peak = totals.indexOf(Math.max(...totals));
+    const any = totals[peak] > 0;
+    s += `<text class="donut-small" x="${c}" y="${c}" dy="-0.6em" text-anchor="middle">${any ? 'Peak' : 'No data'}</text>`;
+    if (any) s += `<text class="donut-big" x="${c}" y="${c}" dy="0.75em" text-anchor="middle">${hourLabel(peak)}</text>`;
+    el.innerHTML = s + '</svg>';
+  }
+
+  /** Time per part of the day, beside the clock: the clock's numbers without hovering. */
+  function dayParts(/** @type {any} */ hours, /** @type {any} */ agentHours) {
+    const parts = [
+      ['Night', 0, 6],
+      ['Morning', 6, 12],
+      ['Afternoon', 12, 18],
+      ['Evening', 18, 24],
+    ];
+    const sum = (/** @type {any} */ map, /** @type {number} */ a, /** @type {number} */ b) => {
+      let t = 0;
+      for (let h = a; h < b; h++) t += map[String(h)] || 0;
+      return t;
+    };
+    return `<table class="tbl dayparts"><thead><tr><th>Part of day</th><th class="n">You</th><th class="n">AI agents</th></tr></thead><tbody>${parts
+      .map(([name, a, b]) => `<tr><td>${name} <span class="muted">${hourLabel(/** @type {number} */ (a))}–${hourLabel(/** @type {number} */ (b) % 24)}</span></td><td class="n">${dur(sum(hours, /** @type {number} */ (a), /** @type {number} */ (b)))}</td><td class="n">${dur(sum(agentHours, /** @type {number} */ (a), /** @type {number} */ (b)))}</td></tr>`)
+      .join('')}</tbody></table>`;
   }
 
   // -------------------------------------------------------------- tooltip

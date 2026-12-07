@@ -13,7 +13,7 @@ const {
   majoritySource,
 } = require('./classifier');
 const { bump, setMax, dayKey } = require('./storage');
-const { gitPathKind, reflogChangesFiles } = require('./git');
+const { gitPathKind, reflogChangesFiles, branchFromHead, gitDirFromFile } = require('./git');
 const log = require('./log');
 
 const TRACKED_SCHEMES = new Set(['file', 'untitled', 'vscode-remote', 'vscode-notebook-cell', 'vscode-vfs']);
@@ -26,6 +26,8 @@ const FLUSH_MS = 30_000;
 const MIN_LINE_CHARS = 3; // a line counts once 3+ non-space characters were added to it
 const EXTERNAL_DEBOUNCE_MS = 1500;
 const LOCK_RETRY_MS = 500; // another window holds the save lock: retry after 0.5-1 s
+const HEAD_TTL_MS = 10_000; // re-read a repository's current branch at most this often
+const REPO_CACHE_MAX = 5000;
 const GIT_WINDOW_MS = 3000; // disk changes from this long before a git signal on are git's
 const OWN_WRITE_IGNORE_MS = 10_000; // watcher events can arrive a few seconds after we write
 const EXTERNAL_BULK_LIMIT = 25; // more files than this at once = git checkout / install: skip
@@ -78,6 +80,9 @@ class ActivityTracker {
     this.lastTick = Date.now();
     this.ctxLang = null;
     this.ctxProject = null;
+    this.ctxBranch = null;
+    this.repoCache = new Map(); // folder -> path of its repository's HEAD file, or null outside a repository
+    this.headCache = new Map(); // HEAD file -> {branch, at}
 
     this.shadows = new Map(); // uri -> text mirror, to know what an edit replaced
     this.baselines = new Map(); // fsPath -> last known content of files not open
@@ -195,10 +200,75 @@ class ActivityTracker {
     if (ed && this.isTracked(ed.document)) {
       this.ctxLang = ed.document.languageId;
       this.ctxProject = this.projectFor(ed.document.uri);
+      this.ctxBranch = this.branchFor(ed.document.uri);
     } else {
       this.ctxLang = null;
       this.ctxProject = vscode.workspace.name || null;
+      this.ctxBranch = null;
     }
+  }
+
+  /** The git branch of the repository a file is in, or null. Cached; cheap enough to call on every keystroke. */
+  branchFor(uri) {
+    if (!uri || uri.scheme !== 'file') return null;
+    const head = this.headFileFor(path.dirname(uri.fsPath));
+    if (!head) return null;
+    const now = Date.now();
+    let c = this.headCache.get(head);
+    if (!c || now - c.at > HEAD_TTL_MS) {
+      let content = '';
+      try {
+        content = fs.readFileSync(head, 'utf8');
+      } catch {
+        /* no HEAD: not a usable repository */
+      }
+      c = { branch: branchFromHead(content), at: now };
+      this.headCache.set(head, c);
+    }
+    return c.branch;
+  }
+
+  /** Walk up from a folder to the repository's HEAD file (handles worktrees and submodules, whose .git is a file). */
+  headFileFor(dir) {
+    if (this.repoCache.has(dir)) return this.repoCache.get(dir);
+    if (this.repoCache.size > REPO_CACHE_MAX) this.repoCache.clear();
+    const visited = [];
+    let found = null;
+    for (let d = dir; ; ) {
+      if (this.repoCache.has(d)) {
+        found = this.repoCache.get(d);
+        break;
+      }
+      visited.push(d);
+      const dotGit = path.join(d, '.git');
+      let st = null;
+      try {
+        st = fs.statSync(dotGit);
+      } catch {
+        /* not here */
+      }
+      if (st && st.isDirectory()) {
+        found = path.join(dotGit, 'HEAD');
+        break;
+      }
+      if (st && st.isFile()) {
+        let gitDir = null;
+        try {
+          gitDir = gitDirFromFile(fs.readFileSync(dotGit, 'utf8'));
+        } catch {
+          /* unreadable */
+        }
+        if (gitDir) {
+          found = path.join(path.resolve(d, gitDir), 'HEAD');
+          break;
+        }
+      }
+      const parent = path.dirname(d);
+      if (parent === d) break;
+      d = parent;
+    }
+    for (const v of visited) this.repoCache.set(v, found);
+    return found;
   }
 
   // ------------------------------------------------------------------- time
@@ -255,6 +325,7 @@ class ActivityTracker {
       bump(day, ['hours', hour], part);
       if (this.ctxLang) bump(day, ['languages', this.ctxLang, 'ms'], part);
       if (this.ctxProject) bump(day, ['projects', this.ctxProject, 'ms'], part);
+      if (this.ctxProject && this.ctxBranch) bump(day, ['projects', this.ctxProject, 'branches', this.ctxBranch, 'ms'], part);
     });
     const day = this.day(now);
     this.sessionMs += delta;
@@ -386,7 +457,7 @@ class ActivityTracker {
       inSaveWindow: !!savingAt && now - savingAt < SAVE_WINDOW_MS,
       clipboard: null,
     };
-    const meta = { now, key, lang: doc.languageId, project: this.projectFor(doc.uri) };
+    const meta = { now, key, lang: doc.languageId, project: this.projectFor(doc.uri), branch: this.branchFor(doc.uri) };
 
     const needsClipboard =
       isActiveEditor && windowFocused && !aiAcceptPending && !ev.isUndoRedo && changes.some((c) => !isTypingLike(c.text));
@@ -474,7 +545,7 @@ class ActivityTracker {
       acc = undefined;
     }
     if (!acc) {
-      acc = { line, chars: {}, lang: meta.lang, project: meta.project };
+      acc = { line, chars: {}, lang: meta.lang, project: meta.project, branch: meta.branch };
       this.lineAcc.set(meta.key, acc);
     }
     const n = nonWsLength(text);
@@ -500,7 +571,7 @@ class ActivityTracker {
     if (!acc) return;
     this.lineAcc.delete(key);
     const src = majoritySource(acc.chars, MIN_LINE_CHARS);
-    if (src) this.creditLines(src, 1, { now: Date.now(), lang: acc.lang, project: acc.project });
+    if (src) this.creditLines(src, 1, { now: Date.now(), lang: acc.lang, project: acc.project, branch: acc.branch });
   }
 
   finishAllLines() {
@@ -513,6 +584,7 @@ class ActivityTracker {
     bump(day, ['lines', source], n);
     if (meta.lang) bump(day, ['languages', meta.lang, 'lines', source], n);
     if (meta.project) bump(day, ['projects', meta.project, 'lines', source], n);
+    if (meta.project && meta.branch) bump(day, ['projects', meta.project, 'branches', meta.branch, 'lines', source], n);
   }
 
   // ------------------------------------------------------ AI accept (Tab key)
@@ -589,7 +661,12 @@ class ActivityTracker {
       // Give a pending batch the full debounce again, so git's last files land in it before it's judged.
       if (this.externalQueue.size || this.reloadQueue.size) this.scheduleExternal();
     };
-    if (kind === 'signal') mark();
+    if (kind === 'signal') {
+      // A branch switch, or a new repository: forget cached repositories and branches.
+      this.repoCache.clear();
+      this.headCache.clear();
+      mark();
+    }
     else if (kind === 'reflog') {
       if (this.externalQueue.size || this.reloadQueue.size) this.scheduleExternal(); // hold the batch while we read
       readLastLine(fsPath).then(
@@ -617,7 +694,7 @@ class ActivityTracker {
     const now = Date.now();
     this.noteExternal(now);
     const prev = this.reloadQueue.get(key);
-    const entry = prev || { added: 0, chars: 0, lang: doc.languageId, project: this.projectFor(doc.uri) };
+    const entry = prev || { added: 0, chars: 0, lang: doc.languageId, project: this.projectFor(doc.uri), branch: this.branchFor(doc.uri) };
     entry.added += added;
     entry.chars += insertedChars - removedChars;
     entry.at = now;
@@ -653,7 +730,7 @@ class ActivityTracker {
     for (const t of times) this.agentActivity(t);
     for (const r of reloads) {
       if (!r.added) continue;
-      this.creditDiskLines(r.added, Math.max(0, r.chars), { now: r.at, lang: r.lang, project: r.project });
+      this.creditDiskLines(r.added, Math.max(0, r.chars), { now: r.at, lang: r.lang, project: r.project, branch: r.branch });
     }
     if (reloads.length) this.onChange('tick');
     for (const [p, e] of batch) {
@@ -698,6 +775,7 @@ class ActivityTracker {
       now: at,
       lang: EXT_LANG[ext] || (ext ? ext.slice(1) : 'plaintext'),
       project: this.projectFor(vscode.Uri.file(fsPath)),
+      branch: this.branchFor(vscode.Uri.file(fsPath)),
     });
     this.onChange('tick');
   }

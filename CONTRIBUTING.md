@@ -18,7 +18,7 @@ coding-activity-tracker/
 │   ├── extension.js        Activation, commands, status bar
 │   ├── tracker.js          Listens to editor events and records time, edits and lines
 │   ├── classifier.js       Pure logic that decides manual, paste, AI or agent
-│   ├── git.js              Pure logic that tells git's changes apart from AI agents'
+│   ├── git.js              Pure git logic: tells git's changes apart from AI agents', reads branch names
 │   ├── storage.js          JSON storage with a lock file, safe when several windows are open
 │   ├── dashboardPanel.js   Opens the dashboard webview and sends it the data
 │   ├── format.js           Duration formatting and CSV export
@@ -29,6 +29,7 @@ coding-activity-tracker/
 │   └── icon.png            Marketplace and extension icon
 ├── test/                   Unit tests (node --test, no VS Code needed)
 │   ├── classifier.test.js
+│   ├── format.test.js
 │   ├── git.test.js
 │   └── storage.test.js
 ├── scripts/                Icon generator and pre-release check

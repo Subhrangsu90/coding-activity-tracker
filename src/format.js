@@ -33,7 +33,35 @@ const CSV_COLUMNS = [
   ['terminals_opened', (k, d) => d.terminalsOpened || 0],
   // New columns go last, so spreadsheets built on earlier exports keep working.
   ['ai_agent_minutes', (k, d) => min(d.agentMs)],
+  ['top_branch', (k, d) => topBranch(d)],
+  ['top_branch_minutes', (k, d) => min(topBranchMs(d))],
 ];
+
+/** All branches of a day as [name, ms], named "project/branch" when there's more than one project. */
+function branches(d) {
+  const projects = Object.entries(d.projects || {}).filter(([, v]) => v && v.branches);
+  const out = [];
+  for (const [p, v] of projects) {
+    for (const [b, bv] of Object.entries(v.branches)) out.push([projects.length > 1 ? `${p}/${b}` : b, (bv && bv.ms) || 0]);
+  }
+  return out.sort((a, b) => b[1] - a[1]);
+}
+
+function topBranch(d) {
+  const top = branches(d)[0];
+  return top && top[1] > 0 ? top[0] : '';
+}
+
+function topBranchMs(d) {
+  const top = branches(d)[0];
+  return top ? top[1] : 0;
+}
+
+/** A CSV cell: quoted when it contains a comma, quote or line break (branch names can). */
+function cell(v) {
+  const s = String(v);
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
 
 function min(ms) {
   return Math.round(((ms || 0) / 60000) * 10) / 10;
@@ -43,7 +71,7 @@ function toCsv(data) {
   const rows = [CSV_COLUMNS.map((c) => c[0]).join(',')];
   for (const key of Object.keys(data.days || {}).sort()) {
     const d = data.days[key];
-    rows.push(CSV_COLUMNS.map((c) => c[1](key, d)).join(','));
+    rows.push(CSV_COLUMNS.map((c) => cell(c[1](key, d))).join(','));
   }
   return rows.join('\n') + '\n';
 }

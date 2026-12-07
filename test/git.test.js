@@ -1,7 +1,21 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { gitPathKind, reflogChangesFiles } = require('../src/git');
+const { gitPathKind, reflogChangesFiles, branchFromHead, gitDirFromFile } = require('../src/git');
+
+test('branch names from .git/HEAD', () => {
+  assert.strictEqual(branchFromHead('ref: refs/heads/main\n'), 'main');
+  assert.strictEqual(branchFromHead('ref: refs/heads/feature/login-page\n'), 'feature/login-page');
+  assert.strictEqual(branchFromHead('1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b\n'), 'detached @ 1a2b3c4');
+  assert.strictEqual(branchFromHead(''), null);
+  assert.strictEqual(branchFromHead('garbage'), null);
+});
+
+test('.git files of worktrees and submodules point to the real git folder', () => {
+  assert.strictEqual(gitDirFromFile('gitdir: ../.git/worktrees/feature\n'), '../.git/worktrees/feature');
+  assert.strictEqual(gitDirFromFile('gitdir: C:/repo/.git/modules/lib\r\n'), 'C:/repo/.git/modules/lib');
+  assert.strictEqual(gitDirFromFile('not a gitdir file'), null);
+});
 
 test('git paths: files that mean git changed the working tree', () => {
   assert.strictEqual(gitPathKind('/repo/.git/HEAD'), 'signal');

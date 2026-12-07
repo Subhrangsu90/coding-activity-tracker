@@ -3,6 +3,24 @@
 All notable changes to Coding Activity Tracker are listed here, newest first.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Year heatmap**: a calendar of the last 12 months on the dashboard, one square per day, coloured by your active coding time (none, under 30m, 30m–1h, 1–3h, 3h+). Hover a day to see your time, AI agent time and new lines. It also shows days coded, total time and your longest streak in the year.
+- **Time per git branch**: time and new lines are recorded per git branch of the file you're working on, shown in a new Branches table on the dashboard. The CSV export gains `top_branch` and `top_branch_minutes` columns, and the JSON export has every branch. Worktrees and submodules are supported.
+- **Trends on the dashboard tiles**: each number shows how it changed against the previous period of the same length (for example "▲ 18% vs previous 7 days", or "vs yesterday" for Today; AI share in percentage points), and a 14-day trend line in the colour of its chart series.
+
+### Changed
+
+- **New chart types on the dashboard:**
+  - *Coding time per day* is a stacked area chart with a crosshair for 30 days, 90 days and All time; Today and 7 days keep columns.
+  - *Where your lines came from* is a donut with the AI share in the middle, above the table with the exact numbers.
+  - *Time of day* is a 24-hour clock (midnight at the top, one wedge per hour, your time inside and AI agent time outside), next to a table of time per part of the day.
+  - *Languages* gets a donut of coding time: your 3 most-used languages keep their own colours across every date range, the rest are grouped as Other.
+- The dashboard tiles form an even 3 × 3 grid, then 2 columns and 1 column in narrower panels.
+- CSV export quotes values that contain commas or quotes.
+
 ## [0.2.0] - 2026-12-07
 
 ### Added

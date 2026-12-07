@@ -10,7 +10,9 @@ Everything stays on your computer. No source code is stored, nothing is uploaded
 - **AI agent time**: how long AI agents worked while you were away or idle, shown next to your own time, never mixed into it.
 - **Where your code comes from**: new lines split into typed by hand, pasted, AI completions and chat, and AI agents and tools.
 - **AI share**: the percentage of new lines written by AI, today and over time.
-- **Dashboard**: daily charts, time of day, languages, projects, and a daily table, for today, 7, 30 or 90 days, or all time.
+- **Dashboard**: daily charts and trend areas, a 24-hour clock of when you code, donuts for where your lines came from and your languages, projects, git branches, and a daily table, for today, 7, 30 or 90 days, or all time. Each number shows how it changed against the previous period, with a 14-day trend line.
+- **Year heatmap**: a calendar of the last 12 months, one square per day, coloured by how long you coded.
+- **Time per git branch**: how long you spent on each branch, and how much of its code came from AI.
 - **Status bar**: today's coding time and AI share, always visible.
 - **More stats**: sessions, longest session, focus sessions (25 min or more), streak, typing pace, deleted lines, undo/redo, saves, and debug time.
 - **Export**: download your data as CSV or JSON.
@@ -63,7 +65,7 @@ A line counts once it gains at least 3 non-space characters, and it goes to whic
 ## Privacy
 
 - Data is saved in a local file, `activity.json`, in VS Code's storage folder for this extension.
-- Only numbers are stored: times, line and character counts, language names, and workspace folder names. No code, file contents or file names.
+- Only numbers and names are stored: times, line and character counts, language names, workspace folder names, and git branch names. No code, file contents or file names.
 - The clipboard is checked only when you insert text, to recognize a paste. Its content is never stored.
 - No network requests and no telemetry.
 - *Delete All Tracked Data* removes the file. Uninstalling the extension doesn't.

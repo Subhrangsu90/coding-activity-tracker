@@ -154,8 +154,43 @@ function majoritySource(chars, minChars) {
   return total >= minChars ? best : null;
 }
 
+// ------------------------------------------------- files changed on disk
+
+/** Lockfiles, logs, source maps, minified bundles: never code anyone wrote. */
+const SKIP_FILE = /(\.(lock|log|map|min\.js|min\.css|svg|ipynb|tsbuildinfo)$)|(^(package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$)/i;
+
+/**
+ * Temporary files that editors and tools write and then rename over the real file ("app.ts.tmp.123.456",
+ * "app.ts.903c00f93918", "app.ts~"). The real file is counted when it changes; counting these too
+ * would count the same lines twice.
+ */
+const TEMP_FILE = /(\.(tmp|temp|swp|swo|swx|bak|orig|crswap)$)|(~$)|(\.tmp[.-])|(\.[0-9a-f]{8,}$)/i;
+
+/**
+ * Build and cache folders that only ever hold generated files. Always skipped, on top of the
+ * codingActivity.excludedFolders setting, so a customised setting can't let them back in.
+ */
+const GENERATED_DIRS = new Set([
+  '.angular', '.cache', '.vite', '.turbo', '.parcel-cache', '.svelte-kit', '.nx', '.expo', '.docusaurus',
+  '.output', '.vercel', '.netlify', '.webpack', '.yarn', '.pnpm-store', '.sass-cache', '.pytest_cache',
+  '.mypy_cache', '.ruff_cache', '.tox', '.dart_tool', '.terraform', '.history', 'out-tsc', '__pycache__',
+  'node_modules',
+]);
+
+/**
+ * Whether a file changed on disk should be left out of the counts.
+ * @param {string} fsPath
+ * @param {Set<string>} excluded folder names from the settings
+ */
+function isSkippedPath(fsPath, excluded) {
+  const parts = fsPath.split(/[\\/]/);
+  const base = parts[parts.length - 1] || '';
+  return SKIP_FILE.test(base) || TEMP_FILE.test(base) || parts.some((p) => GENERATED_DIRS.has(p) || excluded.has(p));
+}
+
 module.exports = {
   SOURCES,
+  isSkippedPath,
   normalizeEol,
   nonWsLength,
   newlineCount,

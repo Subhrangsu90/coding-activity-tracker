@@ -320,8 +320,16 @@
         return `<div class="tile-trend">${esc(none)}</div>`;
       } else {
         const d = Math.round(((cur - prev) / prev) * 100);
-        text = d ? `${d > 0 ? '▲' : '▼'} ${Math.abs(d)}%` : '= 0%';
-        words = d ? `${d > 0 ? 'up' : 'down'} ${Math.abs(d)} percent` : 'no change';
+        if (d >= 100) {
+          // "▲ 4750%" is hard to read; past double, say how many times as much: "▲ 49×", "▲ 2.5×".
+          const r = cur / prev;
+          const x = r < 10 ? String(Math.round(r * 10) / 10) : num(Math.round(r));
+          text = `▲ ${x}×`;
+          words = `${x} times as much`;
+        } else {
+          text = d ? `${d > 0 ? '▲' : '▼'} ${Math.abs(d)}%` : '= 0%';
+          words = d ? `${d > 0 ? 'up' : 'down'} ${Math.abs(d)} percent` : 'no change';
+        }
       }
     }
     return `<div class="tile-trend"><span class="delta" aria-hidden="true">${text}</span><span class="sr-only">${words}</span> ${esc(vs)}</div>`;

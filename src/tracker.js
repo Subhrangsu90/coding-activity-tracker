@@ -2,8 +2,10 @@
 const vscode = require('vscode');
 const fs = require('fs');
 const path = require('path');
+const { execFile } = require('child_process');
 const {
   classifyEdit,
+  isSkippedPath,
   isTypingLike,
   lineDiff,
   nonBlankLines,
@@ -34,7 +36,7 @@ const EXTERNAL_BULK_LIMIT = 25; // more files than this at once = git checkout /
 const EXTERNAL_QUEUE_MAX = 500;
 const EXTERNAL_MAX_BYTES = 1_000_000;
 const BASELINE_CACHE_LIMIT = 300;
-const SKIP_FILE = /(\.(lock|log|map|min\.js|min\.css|svg|ipynb)$)|(^(package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$)/i;
+const GIT_CHECK_TIMEOUT_MS = 5000;
 
 const EXT_LANG = {
   '.js': 'javascript', '.mjs': 'javascript', '.cjs': 'javascript', '.jsx': 'javascriptreact',
@@ -45,6 +47,33 @@ const EXT_LANG = {
   '.sh': 'shellscript', '.ps1': 'powershell', '.sql': 'sql', '.vue': 'vue', '.svelte': 'svelte',
   '.xml': 'xml', '.lua': 'lua', '.r': 'r', '.scala': 'scala',
 };
+
+/**
+ * Which of these files (all in one repository) git ignores. Resolves to [] when git is missing,
+ * the folder isn't a repository, or git fails: then nothing is skipped.
+ * @param {string} cwd a folder inside the repository
+ * @param {string[]} files absolute paths
+ * @returns {Promise<string[]>}
+ */
+function checkIgnore(cwd, files) {
+  return new Promise((resolve) => {
+    // Forward slashes on every platform; git echoes each ignored path back as it was given.
+    const asGiven = new Map(files.map((f) => [f.replace(/\\/g, '/'), f]));
+    const child = execFile(
+      'git',
+      ['check-ignore', '-z', '--stdin'],
+      { cwd, timeout: GIT_CHECK_TIMEOUT_MS, windowsHide: true },
+      (err, stdout) => {
+        // Exit 1 means "none ignored". Anything else (no git, not a repository, timeout): skip nothing.
+        if (err && /** @type {any} */ (err).code !== 1) return resolve([]);
+        resolve(String(stdout).split('\0').filter((p) => asGiven.has(p)).map((p) => /** @type {string} */ (asGiven.get(p))));
+      }
+    );
+    if (!child.stdin) return resolve([]);
+    child.stdin.on('error', () => {}); // git exited early: the callback above still resolves
+    child.stdin.end([...asGiven.keys()].join('\0') + '\0');
+  });
+}
 
 /** The last line of a file, reading only its end (reflogs grow without limit). */
 async function readLastLine(file) {
@@ -608,10 +637,31 @@ class ActivityTracker {
   }
 
   isExcludedPath(uri) {
-    const excluded = new Set(this.cfg().get('excludedFolders', []));
-    const parts = uri.fsPath.split(/[\\/]/);
-    const base = parts[parts.length - 1] || '';
-    return SKIP_FILE.test(base) || parts.some((p) => excluded.has(p));
+    return isSkippedPath(uri.fsPath, new Set(this.cfg().get('excludedFolders', [])));
+  }
+
+  /**
+   * The files that git ignores (build output, caches, generated code): nobody wrote them. One
+   * `git check-ignore` per repository. Without git, or outside a repository, nothing is ignored.
+   * @param {string[]} paths
+   * @returns {Promise<Set<string>>}
+   */
+  async gitIgnored(paths) {
+    /** @type {Map<string, string[]>} */
+    const byRepo = new Map();
+    for (const p of paths) {
+      const head = this.headFileFor(path.dirname(p));
+      if (!head) continue;
+      if (!byRepo.has(head)) byRepo.set(head, []);
+      byRepo.get(head).push(p);
+    }
+    const ignored = new Set();
+    await Promise.all(
+      [...byRepo.values()].map(async (files) => {
+        for (const p of await checkIgnore(path.dirname(files[0]), files)) ignored.add(p);
+      })
+    );
+    return ignored;
   }
 
   /** Ignore watcher events for a file this extension writes itself (an export), so it isn't counted as your code. */
@@ -694,7 +744,14 @@ class ActivityTracker {
     const now = Date.now();
     this.noteExternal(now);
     const prev = this.reloadQueue.get(key);
-    const entry = prev || { added: 0, chars: 0, lang: doc.languageId, project: this.projectFor(doc.uri), branch: this.branchFor(doc.uri) };
+    const entry = prev || {
+      added: 0,
+      chars: 0,
+      fsPath: doc.uri.scheme === 'file' ? doc.uri.fsPath : null,
+      lang: doc.languageId,
+      project: this.projectFor(doc.uri),
+      branch: this.branchFor(doc.uri),
+    };
     entry.added += added;
     entry.chars += insertedChars - removedChars;
     entry.at = now;
@@ -706,6 +763,7 @@ class ActivityTracker {
    * Judge a batch of disk changes once they have settled:
    * - git touched the working tree around then (checkout, pull, reset, stash...): not new code, skip it;
    * - more than EXTERNAL_BULK_LIMIT files at once (install, build, clone): skip it;
+   * - files git ignores (build output, caches): skip them;
    * - otherwise an AI agent or another tool wrote them: AI agent lines, and agent time.
    */
   processExternal() {
@@ -726,14 +784,32 @@ class ActivityTracker {
       return;
     }
     if (this.paused) return;
-    const times = [...batch.map(([, e]) => e.at), ...reloads.map((r) => r.at)].sort((a, b) => a - b);
+    const paths = [...batch.map(([p]) => p), ...reloads.map((r) => r.fsPath).filter(Boolean)];
+    this.gitIgnored(paths)
+      .then((ignored) => this.countExternal(batch, reloads, ignored))
+      .catch((err) => log.error('Could not count disk changes', err));
+  }
+
+  /**
+   * Credit a settled batch of disk changes, leaving out files git ignores.
+   * @param {[string, {kind: string, at: number}][]} batch
+   * @param {any[]} reloads
+   * @param {Set<string>} ignored
+   */
+  countExternal(batch, reloads, ignored) {
+    if (this.paused) return;
+    for (const [p] of batch) if (ignored.has(p)) this.baselines.delete(p);
+    const files = batch.filter(([p]) => !ignored.has(p));
+    const opened = reloads.filter((r) => !(r.fsPath && ignored.has(r.fsPath)));
+    if (ignored.size) log.info(`Skipped ${ignored.size} git-ignored file(s) changed on disk`);
+    const times = [...files.map(([, e]) => e.at), ...opened.map((r) => r.at)].sort((a, b) => a - b);
     for (const t of times) this.agentActivity(t);
-    for (const r of reloads) {
+    for (const r of opened) {
       if (!r.added) continue;
       this.creditDiskLines(r.added, Math.max(0, r.chars), { now: r.at, lang: r.lang, project: r.project, branch: r.branch });
     }
-    if (reloads.length) this.onChange('tick');
-    for (const [p, e] of batch) {
+    if (opened.length) this.onChange('tick');
+    for (const [p, e] of files) {
       this.processExternalFile(p, e.kind, true, e.at).catch((err) => {
         if (err.code !== 'ENOENT') log.warn(`Could not read changed file ${p}: ${err.message}`); // deleted meanwhile is normal
       });

@@ -44,7 +44,9 @@ Click the time in the status bar (bottom right) to open the dashboard, or run th
 
 A line counts once it gains at least 3 non-space characters, and it goes to whichever source wrote most of it. Reformatting, format-on-save, renames, and undo/redo don't count as new code.
 
-**Git is not counted.** Files that git changes (checkout, switch, pull, merge, rebase, reset, cherry-pick, stash) are skipped: the extension watches the repository's `.git` folder to tell git apart from AI agents. A commit doesn't count as git changing files, so an agent that commits its work still gets credit for it. Changes to more than 25 files at once, such as a package install or a build, are skipped too. Scripts you run yourself that write code, such as code generators, count as tools; add their output folders to `codingActivity.excludedFolders` to leave them out.
+**Git is not counted.** Files that git changes (checkout, switch, pull, merge, rebase, reset, cherry-pick, stash) are skipped: the extension watches the repository's `.git` folder to tell git apart from AI agents. A commit doesn't count as git changing files, so an agent that commits its work still gets credit for it. Changes to more than 25 files at once, such as a package install or a build, are skipped too.
+
+**Generated files are not counted.** Files your repository's `.gitignore` ignores (build output, caches, `.env` files), build-cache folders such as `.angular`, `.vite`, `.turbo` and `.svelte-kit`, and the temporary files editors and tools write before renaming them over the real file are all left out. Scripts you run yourself that write code, such as code generators, count as tools; add their output folders to `codingActivity.excludedFolders` to leave them out.
 
 ## Your time and AI agent time
 

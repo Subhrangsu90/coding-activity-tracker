@@ -244,6 +244,7 @@
       </section>
       ${howItWorks()}
     `;
+    app.removeAttribute('aria-busy');
 
     yearHeatmap(/** @type {HTMLElement} */ (document.getElementById('c-year')), days, payload.today);
     columnChart(/** @type {HTMLElement} */ (document.getElementById('c-lines')), {

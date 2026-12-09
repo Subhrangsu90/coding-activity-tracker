@@ -67,7 +67,7 @@ class DashboardPanel {
 <title>Coding Activity</title>
 </head>
 <body>
-<main id="app" class="viz-root"><p class="muted">Loading…</p></main>
+<main id="app" class="viz-root" aria-busy="true">${skeleton()}</main>
 <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
 <script nonce="${nonce}" src="${js}"></script>
 </body>
@@ -78,6 +78,25 @@ class DashboardPanel {
     DashboardPanel.current = undefined;
     for (const d of this.disposables) d.dispose();
   }
+}
+
+/** Placeholder shaped like the dashboard's first screen, shown until the first data message arrives. */
+function skeleton() {
+  // The CSP allows no inline styles, so every size comes from a class in dashboard.css.
+  const sk = (cls) => `<span class="sk ${cls}"></span>`;
+  const tile = `<div class="tile">${sk('sk-label')}${sk('sk-value')}${sk('sk-sub')}${sk('sk-spark')}</div>`;
+  const card = (size) => `<section class="card">${sk('sk-h2')}${sk(`sk-block sk-${size}`)}</section>`;
+  return `<span class="sr-only">Loading dashboard</span>
+<div class="skeleton" aria-hidden="true">
+  <header class="top">
+    <div>${sk('sk-title')}${sk('sk-line')}</div>
+    <div class="controls">${sk('sk-btn sk-seg')}${sk('sk-btn')}${sk('sk-btn')}</div>
+  </header>
+  <section class="tiles">${tile.repeat(9)}</section>
+  ${card('sm')}
+  ${card('lg')}
+  <div class="grid2">${card('md')}${card('md')}</div>
+</div>`;
 }
 
 module.exports = { DashboardPanel };

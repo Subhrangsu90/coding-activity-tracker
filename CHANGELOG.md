@@ -3,6 +3,22 @@
 All notable changes to Coding Activity Tracker are listed here, newest first.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] - 2026-12-09
+
+### Changed
+
+- The dashboard shows a skeleton of its layout while it loads, instead of "Loading…".
+- A dashboard tile that more than doubled against the previous period shows how many times as much (for example "▲ 49× vs yesterday") instead of a large percentage such as "▲ 4750%".
+
+### Fixed
+
+#### Line counting
+
+- Files your repository's `.gitignore` ignores (build output, caches, `.env` files) are no longer counted as AI agent lines or agent time when they change on disk. A framework's dev server rebuilding its cache could add over 100,000 agent lines in a day.
+- Build-cache folders (`.angular`, `.vite`, `.turbo`, `.svelte-kit`, `.cache`, `.nx`, `.parcel-cache` and others) are always skipped, even if you have customised `codingActivity.excludedFolders`.
+- Temporary files that editors and tools write before renaming them over the real file (such as `app.ts.903c00f93918`, `app.ts.tmp.123.456`, `app.ts~`) are no longer counted, so the same lines aren't counted twice. They also no longer show up as odd languages on the dashboard.
+- `.tsbuildinfo` files are skipped.
+
 ## [0.3.0] - 2026-12-07
 
 ### Added

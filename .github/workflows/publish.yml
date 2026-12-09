@@ -1,0 +1,36 @@
+name: Publish
+
+# Publishes to the VS Code Marketplace when a version tag is pushed (git tag v0.3.1 && git push origin v0.3.1).
+# Uses Marketplace trusted publishing: GitHub's OIDC token is exchanged for a Marketplace credential,
+# so no Personal Access Token is stored. The trusted publishing policy on the Marketplace must name
+# this repository and this file (publish.yml).
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+  id-token: write # lets vsce request the OIDC token the Marketplace trusts
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Tag matches package.json version
+        run: |
+          version="v$(node -p "require('./package.json').version")"
+          if [ "$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json version $version" >&2
+            exit 1
+          fi
+      - run: npm run check-release
+      - name: Publish to the VS Code Marketplace
+        # --skip-duplicate: a version already on the Marketplace (published by hand) passes instead of failing.
+        run: npx vsce publish --oidc --skip-duplicate
